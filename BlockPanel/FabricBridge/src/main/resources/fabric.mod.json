@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 1,
+  "id": "blockpanel_fabric",
+  "version": "${version}",
+  "name": "BlockPanel Fabric Bridge",
+  "description": "Local authenticated server control bridge for BlockPanel.",
+  "environment": "server",
+  "entrypoints": { "main": ["ru.block.panelfabric.BlockPanelFabric"] },
+  "mixins": ["blockpanel-fabric.mixins.json"],
+  "depends": {
+    "fabricloader": ">=0.20.1",
+    "minecraft": "26.3",
+    "java": ">=25",
+    "fabric-api": "*"
+  }
+}

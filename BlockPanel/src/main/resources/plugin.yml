@@ -1,0 +1,7 @@
+name: BlockPanel
+version: 1.0.0
+main: ru.block.panel.BlockPanel
+api-version: '1.21'
+load: POSTWORLD
+authors: [Codex]
+description: LAN-only web admin panel for the Minecraft server
