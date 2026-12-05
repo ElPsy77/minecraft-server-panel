@@ -22,6 +22,10 @@ work/
 **/pending-plugins/
 **/versions/
 **/work/
+**/.gradle/
+**/fabric-server-launcher.properties
+**/config.yml
+PLAYIT-ПОДГОТОВКА.txt
 
 # Секреты, состояние пользователей и индивидуальная конфигурация
 .env
