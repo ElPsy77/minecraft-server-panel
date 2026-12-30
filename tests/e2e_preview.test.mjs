@@ -96,6 +96,27 @@ test('full E2E preview lifecycle: assets, auth, overview, sleep/wake, Bedrock pl
   assert.equal(logs.status, 200);
   assert.ok(logs.data.lines.length >= 1);
 
+  // Streaming FormData .jar upload -> pending list -> delete (exercises Transfer-Encoding: chunked)
+  const pyZip = await import('node:child_process');
+  const validZipBase64 = pyZip.execFileSync('python3', [
+    '-c',
+    'import io, zipfile, base64; b=io.BytesIO(); z=zipfile.ZipFile(b,"w"); z.writestr("plugin.yml","name: WorldGuard\\nversion: 1.0\\n"); z.close(); print(base64.b64encode(b.getvalue()).decode())',
+  ]).toString('utf-8').trim();
+  const validZipBytes = Buffer.from(validZipBase64, 'base64');
+  const fd = new FormData();
+  fd.append('file', new Blob([validZipBytes], { type: 'application/java-archive' }), 'WorldGuard.jar');
+  const uploadResp = await fetch(`${BASE}/api/plugins/upload`, {
+    method: 'POST',
+    headers: { Cookie: cookie, Origin: BASE },
+    body: fd,
+  });
+  assert.equal(uploadResp.status, 201, `Expected 201 from streaming upload, got ${uploadResp.status}`);
+  const pluginsList = await api('/api/plugins');
+  assert.equal(pluginsList.status, 200);
+  assert.ok(pluginsList.data.pending.some((p) => p.name === 'WorldGuard.jar'));
+  const delRes = await api('/api/plugins/WorldGuard.jar', 'DELETE');
+  assert.equal(delRes.status, 200);
+
   // Sleep -> stopped -> wake -> online
   const sleepRes = await api('/api/server/sleep', 'POST', {});
   assert.equal(sleepRes.status, 202);

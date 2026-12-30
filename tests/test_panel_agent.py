@@ -263,6 +263,36 @@ class TestPanelAgent(unittest.TestCase):
         self.assertEqual(del_code, 200)
         self.assertFalse((self.root / "pending-plugins" / "CoolPlugin.jar").exists())
 
+    def test_plugin_upload_chunked_and_reversed_disposition(self):
+        import http.client
+        boundary = "----ChunkedBoundary"
+        jar_bytes = make_valid_jar_bytes()
+        body = (
+            f"--{boundary}\r\n"
+            'Content-Disposition: form-data; filename="ChunkedMod.jar"; name="file"\r\n'
+            "Content-Type: application/java-archive\r\n\r\n"
+        ).encode("utf-8") + jar_bytes + f"\r\n--{boundary}--\r\n".encode("utf-8")
+
+        conn = http.client.HTTPConnection("127.0.0.1", self.agent_srv.server_port, timeout=5)
+        conn.putrequest("POST", "/api/plugins/upload")
+        conn.putheader("X-Panel-Secret", self.secret)
+        conn.putheader("Content-Type", f"multipart/form-data; boundary={boundary}")
+        conn.putheader("Transfer-Encoding", "chunked")
+        conn.endheaders()
+        step = 64
+        for i in range(0, len(body), step):
+            chunk = body[i : i + step]
+            conn.send(f"{len(chunk):x}\r\n".encode("ascii") + chunk + b"\r\n")
+        conn.send(b"0\r\n\r\n")
+        resp = conn.getresponse()
+        data = json.loads(resp.read().decode("utf-8"))
+        conn.close()
+
+        self.assertEqual(resp.status, 201, f"Expected 201, got {resp.status}: {data}")
+        self.assertEqual(data["name"], "ChunkedMod.jar")
+        self.assertTrue((self.root / "pending-plugins" / "ChunkedMod.jar").is_file())
+        self.assertEqual((self.root / "pending-plugins" / "ChunkedMod.jar").read_bytes(), jar_bytes)
+
     def test_plugin_apply_guards_running_server_and_supports_restart(self):
         raw_ok, ctype_ok = multipart_body("Chunky.jar", make_valid_jar_bytes())
         self._req("POST", "/api/plugins/upload", data=raw_ok, headers={"Content-Type": ctype_ok})

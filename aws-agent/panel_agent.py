@@ -27,7 +27,9 @@ WARN_LINE_RE = re.compile(r"\b(WARN|WARNING|ERROR|SEVERE|FATAL|Exception|Caused 
 SAFE_JAR_RE = re.compile(r"^[A-Za-z0-9._+-]{1,120}\.jar$")
 SAFE_WORLD_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 BOUNDARY_RE = re.compile(r'multipart/form-data\s*;\s*boundary=(?:"([^"]+)"|([^; ]+))', re.IGNORECASE)
-FILENAME_RE = re.compile(r'content-disposition:[^\r\n]*\bname="file"[^\r\n]*\bfilename="([^"]*)"', re.IGNORECASE)
+CONTENT_DISP_LINE_RE = re.compile(r'content-disposition:[^\r\n]*', re.IGNORECASE)
+FIELD_NAME_RE = re.compile(r'\bname="file"', re.IGNORECASE)
+FIELD_FILENAME_RE = re.compile(r'\bfilename="([^"]*)"', re.IGNORECASE)
 MAX_JSON_BYTES = 16384
 MAX_LOG_READ_BYTES = 65536
 MAX_MAINTENANCE_MINUTES = 120
@@ -614,33 +616,98 @@ class AgentController:
         return {"ok": True, "exists": True, "lines": cleaned[-limit:]}
 
 
-def _parse_and_save_multipart_jar(rfile, content_type: str, content_length: int, cfg: AgentConfig) -> tuple[int, dict]:
+class _ChunkedStream:
+    """Bounded reader for HTTP/1.1 Transfer-Encoding: chunked request bodies."""
+
+    def __init__(self, rfile, max_bytes: int) -> None:
+        self._rfile = rfile
+        self._max_bytes = max_bytes
+        self._total_read = 0
+        self._chunk_left = 0
+        self._eof = False
+
+    def read(self, size: int = 65536) -> bytes:
+        if self._eof or size <= 0:
+            return b""
+        while self._chunk_left == 0:
+            header = self._rfile.readline(4096)
+            if not header:
+                self._eof = True
+                return b""
+            size_part = header.split(b";", 1)[0].strip()
+            try:
+                chunk_len = int(size_part, 16)
+            except ValueError:
+                raise ValueError("Invalid chunked encoding length")
+            if chunk_len == 0:
+                while True:
+                    trailer = self._rfile.readline(4096)
+                    if not trailer or trailer in (b"\r\n", b"\n"):
+                        break
+                self._eof = True
+                return b""
+            self._chunk_left = chunk_len
+
+        to_read = min(size, self._chunk_left)
+        data = self._rfile.read(to_read)
+        if not data:
+            self._eof = True
+            return b""
+        self._chunk_left -= len(data)
+        self._total_read += len(data)
+        if self._total_read > self._max_bytes:
+            raise OverflowError("Request exceeds upload limit")
+        if self._chunk_left == 0:
+            crlf = self._rfile.read(2)
+            if crlf not in (b"\r\n", b"\n", b""):
+                raise ValueError("Invalid chunk terminator")
+        return data
+
+
+def _extract_upload_filename(headers_text: str) -> Optional[str]:
+    for line in CONTENT_DISP_LINE_RE.findall(headers_text):
+        if FIELD_NAME_RE.search(line):
+            fm = FIELD_FILENAME_RE.search(line)
+            if fm:
+                return fm.group(1)
+    return None
+
+
+def _parse_and_save_multipart_jar(rfile, content_type: str, content_length: Optional[int], cfg: AgentConfig) -> tuple[int, dict]:
     bm = BOUNDARY_RE.search(content_type or "")
     if not bm:
         return 400, {"error": "Нужна загрузка файла через multipart/form-data"}
     boundary = (bm.group(1) or bm.group(2)).encode("latin-1")
     if len(boundary) > 200:
         return 400, {"error": "Некорректный boundary запроса"}
-    if content_length <= 0:
-        return 400, {"error": "Пустой запрос загрузки"}
-    if content_length > cfg.max_upload_bytes + 65536:
-        return 413, {"error": "Максимальный размер плагина — 100 МБ"}
+    if content_length is not None:
+        if content_length <= 0:
+            return 400, {"error": "Пустой запрос загрузки"}
+        if content_length > cfg.max_upload_bytes + 65536:
+            return 413, {"error": "Максимальный размер плагина — 100 МБ"}
 
     pending_dir = (cfg.mc_root / "pending-plugins").resolve()
     pending_dir.mkdir(parents=True, exist_ok=True)
     delimiter = b"--" + boundary
     end_marker = b"\r\n" + delimiter
 
-    # Read up to 64 KiB of initial framing to locate the file part header cleanly.
     buf = bytearray()
     remaining = content_length
-    while b"\r\n\r\n" not in buf and remaining > 0 and len(buf) < 65536:
-        to_read = min(8192, remaining)
-        chunk = rfile.read(to_read)
-        if not chunk:
-            break
-        buf.extend(chunk)
-        remaining -= len(chunk)
+    try:
+        while b"\r\n\r\n" not in buf and len(buf) < 65536:
+            if remaining is not None and remaining <= 0:
+                break
+            to_read = 8192 if remaining is None else min(8192, remaining)
+            chunk = rfile.read(to_read)
+            if not chunk:
+                break
+            buf.extend(chunk)
+            if remaining is not None:
+                remaining -= len(chunk)
+    except OverflowError:
+        return 413, {"error": "Максимальный размер плагина — 100 МБ"}
+    except ValueError:
+        return 400, {"error": "Некорректный поток загрузки"}
 
     if not buf.startswith(delimiter):
         return 400, {"error": "Некорректный формат multipart-загрузки"}
@@ -650,11 +717,11 @@ def _parse_and_save_multipart_jar(rfile, content_type: str, content_length: int,
         return 400, {"error": "Не найдены заголовки файла"}
 
     headers_text = bytes(buf[:header_end]).decode("latin-1", errors="replace")
-    fm = FILENAME_RE.search(headers_text)
-    if not fm:
+    raw_filename = _extract_upload_filename(headers_text)
+    if raw_filename is None:
         return 400, {"error": "Поле файла не найдено"}
 
-    safe_name = _sanitize_jar_name(fm.group(1))
+    safe_name = _sanitize_jar_name(raw_filename)
     if not safe_name:
         return 400, {"error": "Разрешены только файлы с расширением .jar"}
 
@@ -688,12 +755,19 @@ def _parse_and_save_multipart_jar(rfile, content_type: str, content_length: int,
                         return 413, {"error": "Максимальный размер плагина — 100 МБ"}
                     out.write(flush)
 
-                if remaining <= 0:
+                if remaining is not None and remaining <= 0:
                     break
-                chunk = rfile.read(min(65536, remaining))
+                to_read = 65536 if remaining is None else min(65536, remaining)
+                try:
+                    chunk = rfile.read(to_read)
+                except OverflowError:
+                    return 413, {"error": "Максимальный размер плагина — 100 МБ"}
+                except ValueError:
+                    return 400, {"error": "Некорректный поток загрузки"}
                 if not chunk:
                     break
-                remaining -= len(chunk)
+                if remaining is not None:
+                    remaining -= len(chunk)
                 tail.extend(chunk)
 
         if not found_end or written == 0:
@@ -832,6 +906,16 @@ def create_server(config: AgentConfig) -> tuple[ThreadingHTTPServer, AgentContro
             controller.touch_activity()
 
             if path == "/api/plugins/upload":
+                te = (self.headers.get("Transfer-Encoding") or "").lower()
+                if "chunked" in te:
+                    stream = _ChunkedStream(self.rfile, config.max_upload_bytes + 65536)
+                    code, payload = _parse_and_save_multipart_jar(
+                        stream,
+                        self.headers.get("Content-Type", ""),
+                        None,
+                        config,
+                    )
+                    return self._send_json(code, payload)
                 try:
                     length = int(self.headers.get("Content-Length", "0"))
                 except ValueError:
