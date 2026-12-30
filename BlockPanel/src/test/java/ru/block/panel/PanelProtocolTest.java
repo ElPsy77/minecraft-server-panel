@@ -1,0 +1,105 @@
+package ru.block.panel;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Properties;
+import java.util.UUID;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+class PanelProtocolTest {
+
+    @Test
+    void rejectsBlankOrWrongAuthHeader() {
+        assertFalse(PanelProtocol.isAuthorizedHeader("Bearer ", ""));
+        assertFalse(PanelProtocol.isAuthorizedHeader("Bearer anything", null));
+        assertFalse(PanelProtocol.isAuthorizedHeader("Bearer wrong", "secret-token"));
+        assertFalse(PanelProtocol.isAuthorizedHeader("Basic secret-token", "secret-token"));
+        assertFalse(PanelProtocol.isAuthorizedHeader(null, "secret-token"));
+        assertTrue(PanelProtocol.isAuthorizedHeader("Bearer secret-token", "secret-token"));
+    }
+
+    @Test
+    void resolvesTokenFromEnvBeforeConfig() {
+        assertEquals("env-tok", PanelProtocol.resolveToken("env-tok", "cfg-tok"));
+        assertEquals("cfg-tok", PanelProtocol.resolveToken("   ", "cfg-tok"));
+        assertEquals("", PanelProtocol.resolveToken(null, "  "));
+    }
+
+    @Test
+    void readsBoundedBodyAndRejectsOversizedPayloads() throws Exception {
+        byte[] valid = "{\"name\":\"Alex\"}".getBytes(StandardCharsets.UTF_8);
+        assertEquals("{\"name\":\"Alex\"}", PanelProtocol.readBoundedBody(new ByteArrayInputStream(valid), valid.length, 65536));
+
+        assertThrows(PanelProtocol.PayloadTooLargeException.class,
+                () -> PanelProtocol.readBoundedBody(new ByteArrayInputStream(valid), 65537L, 65536));
+
+        byte[] tooBig = new byte[65537];
+        assertThrows(PanelProtocol.PayloadTooLargeException.class,
+                () -> PanelProtocol.readBoundedBody(new ByteArrayInputStream(tooBig), -1L, 65536));
+    }
+
+    @Test
+    void validatesJavaAndBedrockFloodgateNames() {
+        assertTrue(PanelProtocol.isValidPlayerName("AlexCraft"));
+        assertTrue(PanelProtocol.isValidPlayerName("Player_1"));
+        assertTrue(PanelProtocol.isValidPlayerName(".AlexPhone"));
+        assertTrue(PanelProtocol.isValidPlayerName(".Steve_12"));
+
+        assertFalse(PanelProtocol.isValidPlayerName("..bad"));
+        assertFalse(PanelProtocol.isValidPlayerName("<script>"));
+        assertFalse(PanelProtocol.isValidPlayerName("ab"));
+        assertFalse(PanelProtocol.isValidPlayerName(".ab"));
+        assertFalse(PanelProtocol.isValidPlayerName("a_very_long_player_name"));
+        assertFalse(PanelProtocol.isValidPlayerName(".a_very_long_player_name"));
+        assertFalse(PanelProtocol.isValidPlayerName(null));
+    }
+
+    @Test
+    void detectsBedrockPlayersByPrefixOrFloodgateUuid() {
+        UUID floodgateId = UUID.fromString("00000000-0000-0000-0009-01f012345678");
+        UUID javaId = UUID.fromString("550e8400-e29b-41d4-a716-446655440000");
+
+        assertTrue(PanelProtocol.isBedrockPlayer(".AlexPhone", javaId));
+        assertTrue(PanelProtocol.isBedrockPlayer("PhoneAlias", floodgateId));
+        assertFalse(PanelProtocol.isBedrockPlayer("AlexCraft", javaId));
+    }
+
+    @Test
+    void escapesJsonAndExtractsFieldsSafely() {
+        assertEquals("a\\\"b\\\\c\\n\\r\\u0007", PanelProtocol.escapeJson("a\"b\\c\n\r\u0007"));
+
+        String json = "{\"name\":\".AlexPhone\",\"role\":\"Администратор\",\"delaySeconds\":300,\"enabled\":true,\"note\":\"hi \\\"friend\\\"\"}";
+        assertEquals(".AlexPhone", PanelProtocol.extractStringField(json, "name"));
+        assertEquals("Администратор", PanelProtocol.extractStringField(json, "role"));
+        assertEquals("hi \"friend\"", PanelProtocol.extractStringField(json, "note"));
+        assertEquals(300, PanelProtocol.extractIntField(json, "delaySeconds"));
+        assertEquals(-1, PanelProtocol.extractIntField(json, "missing"));
+        assertTrue(PanelProtocol.extractBoolField(json, "enabled"));
+        assertFalse(PanelProtocol.extractBoolField(json, "missing"));
+    }
+
+    @Test
+    void updatesServerPropertiesChunksAtomicallyPreservingOtherKeys(@TempDir Path tempDir) throws IOException {
+        Path propsFile = tempDir.resolve("server.properties");
+        Files.writeString(propsFile, "level-name=custom_spawn\nview-distance=10\nsimulation-distance=10\nmotd=Hello\n", StandardCharsets.UTF_8);
+
+        PanelProtocol.updateServerPropertiesChunks(propsFile, 8, 6);
+
+        Properties loaded = new Properties();
+        try (var in = Files.newInputStream(propsFile)) {
+            loaded.load(in);
+        }
+        assertEquals("custom_spawn", loaded.getProperty("level-name"));
+        assertEquals("8", loaded.getProperty("view-distance"));
+        assertEquals("6", loaded.getProperty("simulation-distance"));
+        assertEquals("Hello", loaded.getProperty("motd"));
+        assertFalse(Files.exists(tempDir.resolve("server.properties.panel-tmp")));
+    }
+}
