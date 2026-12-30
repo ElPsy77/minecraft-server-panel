@@ -25,6 +25,7 @@ work/
 **/.gradle/
 **/fabric-server-launcher.properties
 **/config.yml
+!BlockPanel/src/main/resources/config.yml
 PLAYIT-ПОДГОТОВКА.txt
 
 # Секреты, состояние пользователей и индивидуальная конфигурация
@@ -32,9 +33,11 @@ PLAYIT-ПОДГОТОВКА.txt
 .env.*
 **/.env
 **/.env.*
+.dev.vars
 **/Панель-пароль.txt
 **/panel-accounts.properties
 **/panel-settings.properties
+**/panel-players.properties
 **/server.properties
 **/ops.json
 **/whitelist.json
@@ -43,6 +46,7 @@ PLAYIT-ПОДГОТОВКА.txt
 **/*secret*
 **/*token*
 **/*password*
+!scripts/hash_password.mjs
 **/*-agent*.log
 playit.exe
 **/playit.exe
@@ -53,9 +57,13 @@ playit.exe
 *.jar
 *.class
 *.log
+*.pyc
+__pycache__/
 hs_err_pid*.log
 **/build/
 **/target/
+.wrangler/
+.superpowers/
 
 # Файлы Windows/IDE
 Thumbs.db
