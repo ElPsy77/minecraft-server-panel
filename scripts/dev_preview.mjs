@@ -303,7 +303,8 @@ const MIME = {
 };
 
 const mainSrv = http.createServer(async (req, res) => {
-  const url = new URL(req.url || '/', `http://127.0.0.1:${PORT}`);
+  const hostHeader = req.headers.host || `127.0.0.1:${PORT}`;
+  const url = new URL(req.url || '/', `http://${hostHeader}`);
   if (url.pathname.startsWith('/api/')) {
     const headers = new Headers();
     for (const [k, v] of Object.entries(req.headers)) {

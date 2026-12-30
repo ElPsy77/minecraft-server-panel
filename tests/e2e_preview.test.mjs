@@ -48,6 +48,28 @@ test('full E2E preview lifecycle: assets, auth, overview, sleep/wake, Bedrock pl
   const unauth = await fetch(`${BASE}/api/overview`);
   assert.equal(unauth.status, 401);
 
+  // Login with Host/Origin set to localhost:<PORT> (matches browser visiting http://localhost:<PORT>)
+  const httpMod = await import('node:http');
+  const localhostLoginStatus = await new Promise((resolve, reject) => {
+    const req = httpMod.request({
+      host: '127.0.0.1',
+      port: PORT,
+      path: '/api/login',
+      method: 'POST',
+      headers: {
+        Host: `localhost:${PORT}`,
+        Origin: `http://localhost:${PORT}`,
+        'Content-Type': 'application/json',
+      },
+    }, (res) => {
+      res.resume();
+      res.on('end', () => resolve(res.statusCode));
+    });
+    req.on('error', reject);
+    req.end(JSON.stringify({ password: PASSWORD }));
+  });
+  assert.equal(localhostLoginStatus, 200, 'login from http://localhost:<PORT> must not hit CSRF 403');
+
   // Password-only login
   const loginRes = await fetch(`${BASE}/api/login`, {
     method: 'POST',
