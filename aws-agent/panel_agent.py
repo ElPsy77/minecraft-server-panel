@@ -238,7 +238,7 @@ class AgentController:
         if not self.cfg.allow_system_actions:
             raise RuntimeError("System actions are disabled in this environment")
         res = subprocess.run(
-            ["sudo", "-n", "systemctl", action, self.cfg.mc_service],
+            ["sudo", "-n", "/usr/bin/systemctl", action, self.cfg.mc_service],
             capture_output=True,
             text=True,
             timeout=95,
@@ -419,6 +419,7 @@ class AgentController:
         uptime_fn = self.cfg.uptime_fn or _default_uptime
         with self.lock:
             since_activity = max(0, int(time.time() - self.last_activity_at))
+            sleeping_soon = self.sleeping_soon
 
         return {
             "ok": True,
@@ -427,7 +428,7 @@ class AgentController:
             "onlinePlayers": online_players,
             "maintenanceActive": maint_active,
             "secondsSinceWebActivity": since_activity,
-            "scheduledStopActive": scheduled_active or self.sleeping_soon,
+            "scheduledStopActive": scheduled_active or sleeping_soon,
             "uptimeSeconds": round(uptime_fn()),
         }
 
@@ -455,6 +456,8 @@ class AgentController:
         with self.lock:
             if self.sleeping_soon:
                 return
+            if self._sleep_cancel_event is not None:
+                self._sleep_cancel_event.set()
             self.sleeping_soon = True
             self.operation_error = ""
             cancel_event = threading.Event()
@@ -505,7 +508,6 @@ class AgentController:
         if sleep_ec2:
             def coordinator() -> None:
                 deadline = time.time() + delay_seconds + 90.0
-                # Wait until countdown completes and Paper exits cleanly.
                 while time.time() < deadline:
                     if cancel_event.wait(timeout=1.0) or self.stop_event.is_set():
                         return
@@ -551,7 +553,7 @@ class AgentController:
             with self.lock:
                 self.maintenance_until = 0.0
             return {"ok": True, "maintenanceActive": False, "maintenanceUntil": 0, "maintenanceRemainingSeconds": 0}
-        minutes = max(5, min(MAX_MAINTENANCE_MINUTES, int(duration_minutes or MAX_MAINTENANCE_MINUTES)))
+        minutes = max(5, min(MAX_MAINTENANCE_MINUTES, int(duration_minutes)))
         until = time.time() + minutes * 60
         with self.lock:
             self.maintenance_until = until
@@ -592,14 +594,20 @@ class AgentController:
             applied.append(jar.name)
 
         if was_active and restart:
-            self.run_service_action("start")
+            try:
+                started = self.run_service_action("start")
+            except Exception as exc:
+                return 500, {"error": f"Плагины перемещены, но запуск Paper не удался: {exc}", "applied": applied, "restarted": False}
+            if not started:
+                return 500, {"error": "Плагины перемещены, но minecraft.service не запустился.", "applied": applied, "restarted": False}
             restarted = True
 
         return 200, {"ok": True, "applied": applied, "restarted": restarted}
 
     def read_logs(self, lines_limit: int = 150, level: str = "all") -> dict:
+        logs_dir = (self.cfg.mc_root / "logs").resolve()
         log_path = self.cfg.mc_root / "logs" / "latest.log"
-        if not log_path.is_file():
+        if log_path.is_symlink() or not log_path.is_file() or log_path.resolve().parent != logs_dir:
             return {"ok": True, "exists": False, "lines": []}
         limit = max(10, min(500, lines_limit))
         size = log_path.stat().st_size
@@ -639,8 +647,10 @@ class _ChunkedStream:
                 chunk_len = int(size_part, 16)
             except ValueError:
                 raise ValueError("Invalid chunked encoding length")
+            if chunk_len < 0:
+                raise ValueError("Invalid chunked encoding length")
             if chunk_len == 0:
-                while True:
+                for _ in range(32):
                     trailer = self._rfile.readline(4096)
                     if not trailer or trailer in (b"\r\n", b"\n"):
                         break
@@ -800,19 +810,23 @@ def create_server(config: AgentConfig) -> tuple[ThreadingHTTPServer, AgentContro
         def log_message(self, format: str, *args) -> None:
             pass
 
-        def _send_json(self, status: int, payload: dict) -> None:
+        def _send_json(self, status: int, payload: dict, close: bool = False) -> None:
             raw = json.dumps(payload, ensure_ascii=False).encode("utf-8")
             self.send_response(status)
             self.send_header("Content-Type", "application/json; charset=utf-8")
             self.send_header("Cache-Control", "no-store")
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("Content-Length", str(len(raw)))
+            if close:
+                self.send_header("Connection", "close")
+                self.close_connection = True
             self.end_headers()
             self.wfile.write(raw)
 
-        def _is_loopback(self) -> bool:
+        def _is_direct_loopback(self) -> bool:
             ip = self.client_address[0]
-            return ip in ("127.0.0.1", "::1")
+            has_proxy_hdr = bool(self.headers.get("X-Forwarded-For") or self.headers.get("Forwarded"))
+            return ip in ("127.0.0.1", "::1") and not has_proxy_hdr
 
         def _authorized(self) -> bool:
             provided = self.headers.get("X-Panel-Secret", "")
@@ -844,7 +858,7 @@ def create_server(config: AgentConfig) -> tuple[ThreadingHTTPServer, AgentContro
             path = parsed.path
 
             if path == "/api/autostop-state":
-                if not (self._is_loopback() or self._authorized()):
+                if not (self._is_direct_loopback() or self._authorized()):
                     return self._send_json(401, {"error": "Unauthorized"})
                 return self._send_json(200, controller.get_autostop_state())
 
@@ -901,11 +915,10 @@ def create_server(config: AgentConfig) -> tuple[ThreadingHTTPServer, AgentContro
             path = parsed.path
 
             if not self._authorized():
-                return self._send_json(401, {"error": "Unauthorized"})
-
-            controller.touch_activity()
+                return self._send_json(401, {"error": "Unauthorized"}, close=True)
 
             if path == "/api/plugins/upload":
+                controller.touch_activity()
                 te = (self.headers.get("Transfer-Encoding") or "").lower()
                 if "chunked" in te:
                     stream = _ChunkedStream(self.rfile, config.max_upload_bytes + 65536)
@@ -915,22 +928,24 @@ def create_server(config: AgentConfig) -> tuple[ThreadingHTTPServer, AgentContro
                         None,
                         config,
                     )
-                    return self._send_json(code, payload)
+                    return self._send_json(code, payload, close=True)
                 try:
                     length = int(self.headers.get("Content-Length", "0"))
                 except ValueError:
-                    return self._send_json(400, {"error": "Некорректный Content-Length"})
+                    return self._send_json(400, {"error": "Некорректный Content-Length"}, close=True)
                 code, payload = _parse_and_save_multipart_jar(
                     self.rfile,
                     self.headers.get("Content-Type", ""),
                     length,
                     config,
                 )
-                return self._send_json(code, payload)
+                return self._send_json(code, payload, close=True)
 
             data, err = self._read_json()
             if err is not None:
-                return self._send_json(err[0], err[1])
+                return self._send_json(err[0], err[1], close=err[0] in (400, 413))
+
+            controller.touch_activity()
 
             if path == "/api/start":
                 try:
@@ -947,7 +962,10 @@ def create_server(config: AgentConfig) -> tuple[ThreadingHTTPServer, AgentContro
                 return self._send_json(202, {"ok": True, "sleeping": True})
 
             if path == "/api/stop/schedule":
-                delay = int(data.get("delaySeconds", -1))
+                try:
+                    delay = int(data.get("delaySeconds", -1))
+                except (TypeError, ValueError):
+                    return self._send_json(400, {"error": "Некорректное значение delaySeconds"})
                 sleep_ec2 = bool(data.get("sleepEc2", True))
                 code, payload = controller.schedule_stop(delay, sleep_ec2)
                 return self._send_json(code, payload)
@@ -958,7 +976,11 @@ def create_server(config: AgentConfig) -> tuple[ThreadingHTTPServer, AgentContro
 
             if path == "/api/maintenance":
                 enabled = bool(data.get("enabled", False))
-                duration = int(data.get("durationMinutes", MAX_MAINTENANCE_MINUTES))
+                raw_dur = data.get("durationMinutes", MAX_MAINTENANCE_MINUTES)
+                try:
+                    duration = int(raw_dur)
+                except (TypeError, ValueError):
+                    return self._send_json(400, {"error": "Некорректное значение durationMinutes"})
                 return self._send_json(200, controller.set_maintenance(enabled, duration))
 
             if path == "/api/settings/chunks":
@@ -1016,10 +1038,10 @@ def create_server(config: AgentConfig) -> tuple[ThreadingHTTPServer, AgentContro
                 if not safe_name or safe_name != raw_name:
                     return self._send_json(400, {"error": "Некорректное имя файла"})
                 pending_dir = (config.mc_root / "pending-plugins").resolve()
-                target = (pending_dir / safe_name).resolve()
-                if target.parent != pending_dir or not target.is_file():
+                candidate = pending_dir / safe_name
+                if candidate.is_symlink() or not candidate.is_file() or candidate.resolve().parent != pending_dir:
                     return self._send_json(404, {"error": "Файл в ожидании не найден"})
-                target.unlink()
+                candidate.unlink()
                 return self._send_json(200, {"ok": True, "deleted": safe_name})
 
             return self._send_json(404, {"error": "Не найдено"})

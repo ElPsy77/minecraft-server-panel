@@ -11,7 +11,7 @@ function randomHex(byteLength) {
   return Buffer.from(buf).toString('hex');
 }
 
-export async function hashPassword(password, iterations = 210000, saltBytes = null) {
+export async function hashPassword(password, iterations = 100000, saltBytes = null) {
   const salt = saltBytes ? new Uint8Array(saltBytes) : crypto.getRandomValues(new Uint8Array(16));
   const keyMaterial = await crypto.subtle.importKey(
     'raw',

@@ -79,8 +79,9 @@ async function verifyPassword(password, storedHash) {
   if (!password || !storedHash || typeof storedHash !== 'string') return false;
   const parts = storedHash.split('$');
   if (parts.length !== 4 || parts[0] !== 'pbkdf2_sha256') return false;
+  if (!/^\d+$/.test(parts[1])) return false;
   const iterations = Number.parseInt(parts[1], 10);
-  if (!Number.isFinite(iterations) || iterations < 1000) return false;
+  if (!Number.isFinite(iterations) || iterations < 1000 || iterations > 100000) return false;
 
   let salt;
   let expected;
@@ -90,6 +91,7 @@ async function verifyPassword(password, storedHash) {
   } catch {
     return false;
   }
+  if (salt.length < 8 || expected.length !== 32) return false;
 
   const keyMaterial = await crypto.subtle.importKey(
     'raw',
@@ -139,7 +141,7 @@ async function verifySessionToken(token, signingKey) {
     const ok = await crypto.subtle.verify('HMAC', key, sigBytes, new TextEncoder().encode(payloadB64));
     if (!ok) return null;
     const payload = JSON.parse(new TextDecoder().decode(base64UrlToBytes(payloadB64)));
-    if (!payload || typeof payload.exp !== 'number' || payload.exp <= Date.now()) {
+    if (!payload || payload.v !== 1 || typeof payload.exp !== 'number' || payload.exp <= Date.now()) {
       return null;
     }
     return payload;
@@ -168,6 +170,13 @@ function clientIp(request) {
   return 'local';
 }
 
+function pruneMemoryLimiter(now) {
+  if (MEMORY_LIMITER.size < 256) return;
+  for (const [key, rec] of MEMORY_LIMITER.entries()) {
+    if (rec.resetAt <= now) MEMORY_LIMITER.delete(key);
+  }
+}
+
 async function readRateRecord(env, ip) {
   const now = Date.now();
   if (env.AUTH_KV) {
@@ -177,11 +186,12 @@ async function readRateRecord(env, ip) {
         const rec = JSON.parse(raw);
         if (rec.resetAt > now) return rec;
       }
+      return { count: 0, resetAt: now + RATE_WINDOW_MS };
     } catch {
-      // Fall through to fresh record.
+      // Fall back to in-isolate limiter instead of failing open.
     }
-    return { count: 0, resetAt: now + RATE_WINDOW_MS };
   }
+  pruneMemoryLimiter(now);
   const existing = MEMORY_LIMITER.get(ip);
   if (existing && existing.resetAt > now) return existing;
   return { count: 0, resetAt: now + RATE_WINDOW_MS };
@@ -192,11 +202,12 @@ async function writeRateRecord(env, ip, record) {
     try {
       const ttlSeconds = Math.max(60, Math.ceil((record.resetAt - Date.now()) / 1000));
       await env.AUTH_KV.put(`rl:${ip}`, JSON.stringify(record), { expirationTtl: ttlSeconds });
+      return;
     } catch {
-      // Non-fatal fallback.
+      // Fall back to in-isolate limiter.
     }
-    return;
   }
+  pruneMemoryLimiter(Date.now());
   MEMORY_LIMITER.set(ip, record);
 }
 
@@ -205,9 +216,8 @@ async function clearRateRecord(env, ip) {
     try {
       await env.AUTH_KV.delete(`rl:${ip}`);
     } catch {
-      // Non-fatal.
+      // Also clear memory fallback below.
     }
-    return;
   }
   MEMORY_LIMITER.delete(ip);
 }
@@ -333,9 +343,12 @@ export async function onRequest(context) {
     }
   }
 
+  const passwordHash = String(env.PANEL_PASSWORD_HASH || '').trim();
+  const signingKey = String(env.SESSION_SIGNING_KEY || '').trim();
+
   if (path === '/api/login' && method === 'POST') {
-    if (!env.PANEL_PASSWORD_HASH || !env.SESSION_SIGNING_KEY) {
-      return jsonResponse(500, { error: 'Панель не настроена: задайте PANEL_PASSWORD_HASH и SESSION_SIGNING_KEY' });
+    if (!passwordHash || signingKey.length < 32) {
+      return jsonResponse(500, { error: 'Панель не настроена: задайте PANEL_PASSWORD_HASH и SESSION_SIGNING_KEY (минимум 32 символа)' });
     }
 
     const ip = clientIp(request);
@@ -353,19 +366,23 @@ export async function onRequest(context) {
     if (contentLength > MAX_LOGIN_BODY_BYTES) {
       return jsonResponse(413, { error: 'Слишком большой запрос' });
     }
-    const raw = await request.text();
-    if (raw.length > MAX_LOGIN_BODY_BYTES) {
+    const rawBytes = new Uint8Array(await request.arrayBuffer());
+    if (rawBytes.length > MAX_LOGIN_BODY_BYTES) {
       return jsonResponse(413, { error: 'Слишком большой запрос' });
     }
+    const raw = new TextDecoder().decode(rawBytes);
     let body;
     try {
       body = JSON.parse(raw || '{}');
     } catch {
       return jsonResponse(400, { error: 'Некорректный JSON' });
     }
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      return jsonResponse(400, { error: 'Ожидался JSON-объект' });
+    }
 
     const password = typeof body.password === 'string' ? body.password : '';
-    const valid = await verifyPassword(password, env.PANEL_PASSWORD_HASH);
+    const valid = await verifyPassword(password, passwordHash);
     if (!valid) {
       const next = { count: record.count + 1, resetAt: record.resetAt };
       await writeRateRecord(env, ip, next);
@@ -373,7 +390,7 @@ export async function onRequest(context) {
     }
 
     await clearRateRecord(env, ip);
-    const { token, exp } = await createSessionToken(env.SESSION_SIGNING_KEY);
+    const { token, exp } = await createSessionToken(signingKey);
     return jsonResponse(
       200,
       { ok: true, authenticated: true, expiresAt: exp },
@@ -390,7 +407,7 @@ export async function onRequest(context) {
   }
 
   const sessionToken = getCookie(request, SESSION_COOKIE);
-  const session = await verifySessionToken(sessionToken, env.SESSION_SIGNING_KEY);
+  const session = signingKey.length >= 32 ? await verifySessionToken(sessionToken, signingKey) : null;
   if (!session) {
     return jsonResponse(401, { authenticated: false, error: 'Требуется вход по паролю' });
   }
@@ -404,7 +421,7 @@ export async function onRequest(context) {
     const ec2State = lambda.status === 200 ? (lambda.data.state || 'unknown') : 'unknown';
     const publicIp = lambda.status === 200 ? (lambda.data.publicIp || '') : '';
     let agent = null;
-    if (ec2State === 'running' && env.AWS_AGENT_URL && env.AGENT_SHARED_SECRET) {
+    if (ec2State === 'running' && String(env.AWS_AGENT_URL || '').trim() && String(env.AGENT_SHARED_SECRET || '').trim()) {
       const agentResp = await callAgent(env, 'GET', '/api/status', { timeoutMs: 3500 });
       if (agentResp.ok) {
         try {
@@ -437,7 +454,8 @@ export async function onRequest(context) {
     const raw = await request.text();
     let payload = {};
     try {
-      payload = raw ? JSON.parse(raw) : {};
+      const parsed = raw ? JSON.parse(raw) : {};
+      payload = (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) ? parsed : {};
     } catch {
       payload = {};
     }

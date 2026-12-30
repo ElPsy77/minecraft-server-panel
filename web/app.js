@@ -54,8 +54,14 @@ function notify(message) {
 
 function showAuthGate(errorText = '') {
   state.authenticated = false;
+  state.overview = null;
+  state.players = [];
+  state.stopCountdownAt = 0;
+  state.chunksDirtyLoaded = false;
   clearInterval(state.pollTimer);
   state.pollTimer = null;
+  el('playersBody').innerHTML = '';
+  el('logOutput').textContent = '';
   el('appShell').hidden = true;
   el('authGate').hidden = false;
   el('loginError').textContent = errorText;
@@ -290,11 +296,14 @@ function renderOverview(ov) {
     cpBadge.dataset.tone = 'muted';
   }
 
-  // Seed map link (optional, only if env configured)
+  // Seed map link (optional, only if env configured with safe http/https scheme)
   const seedWrap = el('seedMapLinkWrap');
-  if (ov.seedMapUrl) {
+  const safeSeedUrl = /^https?:\/\//i.test(String(ov.seedMapUrl || '').trim())
+    ? String(ov.seedMapUrl).trim()
+    : '';
+  if (safeSeedUrl) {
     seedWrap.hidden = false;
-    el('seedMapLink').href = ov.seedMapUrl;
+    el('seedMapLink').href = safeSeedUrl;
   } else {
     seedWrap.hidden = true;
   }
@@ -302,7 +311,9 @@ function renderOverview(ov) {
   // Vitals
   const sys = agent?.system;
   if (sys) {
-    el('vitalsNote').textContent = `Uptime EC2: ${formatDuration(sys.uptimeSeconds || 0)} · Ядер: ${sys.cpuCores || 2}`;
+    const cores = sys.cpuCores || 2;
+    el('vitalsNote').textContent = `Uptime EC2: ${formatDuration(sys.uptimeSeconds || 0)} · Ядер: ${cores}`;
+    el('cpuLoadLabel').textContent = `CPU Load (${cores} vCPU)`;
     setMeter(
       'ramBar',
       'ramValue',
@@ -385,7 +396,7 @@ async function refreshOverview(silent = false) {
     const ov = await api('/overview');
     renderOverview(ov);
     if (state.activeTab === 'players' && ov.bootPhase === 'online') {
-      await loadPlayers();
+      await loadPlayers(silent);
     } else if (state.activeTab === 'server' && ov.agent) {
       await loadPlugins();
     }
@@ -396,17 +407,22 @@ async function refreshOverview(silent = false) {
   }
 }
 
-async function loadPlayers() {
+async function loadPlayers(silent = false) {
   if (state.overview?.bootPhase !== 'online') {
     state.players = [];
     renderPlayers();
+    return;
+  }
+  if (silent && el('playersBody').matches(':focus-within')) {
     return;
   }
   try {
     const data = await api('/players');
     state.players = data.players || [];
     el('tabPlayersCount').textContent = `${data.online ?? 0}`;
-    renderPlayers();
+    if (!(silent && el('playersBody').matches(':focus-within'))) {
+      renderPlayers();
+    }
   } catch (err) {
     if (err.message !== 'Требуется вход') notify(err.message);
   }
@@ -725,6 +741,7 @@ function bindEvents() {
   el('playerSearch').addEventListener('input', renderPlayers);
 
   document.addEventListener('keydown', (e) => {
+    if (!state.authenticated) return;
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
       e.preventDefault();
       selectTab('players');

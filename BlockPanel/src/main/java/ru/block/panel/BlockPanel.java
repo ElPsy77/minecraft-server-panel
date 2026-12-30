@@ -136,16 +136,20 @@ public final class BlockPanel extends JavaPlugin implements Listener {
     @EventHandler
     public void onJoin(PlayerJoinEvent event) {
         Player player = event.getPlayer();
-        String pendingKey = "pending-" + player.getName().toLowerCase(Locale.ROOT);
+        String pendingKey = PanelProtocol.pendingStorageKey(player.getName());
+        String legacyKey = "pending-" + player.getName().toLowerCase(Locale.ROOT);
+        String sourceKey = data.getConfigurationSection("players." + pendingKey) != null
+                ? pendingKey
+                : (!legacyKey.equals(pendingKey) && data.getConfigurationSection("players." + legacyKey) != null ? legacyKey : null);
         String id = player.getUniqueId().toString();
-        if (data.getConfigurationSection("players." + pendingKey) != null) {
+        if (sourceKey != null) {
             for (String field : List.of("name", "role", "mode", "keepInventory")) {
-                Object value = data.get("players." + pendingKey + "." + field);
+                Object value = data.get("players." + sourceKey + "." + field);
                 if (value != null) {
                     data.set("players." + id + "." + field, value);
                 }
             }
-            data.set("players." + pendingKey, null);
+            data.set("players." + sourceKey, null);
             data.set("players." + id + ".name", player.getName());
             saveData();
         }
@@ -182,7 +186,10 @@ public final class BlockPanel extends JavaPlugin implements Listener {
         if (old != null) {
             player.removeAttachment(old);
         }
-        String role = data.getString("players." + player.getUniqueId() + ".role", "Игрок");
+        String role = data.getString("players." + player.getUniqueId() + ".role", player.isOp() ? "Администратор" : "Игрок");
+        if (data.contains("players." + player.getUniqueId() + ".role")) {
+            player.setOp("Администратор".equals(role));
+        }
         if ("Модератор".equals(role)) {
             PermissionAttachment attachment = player.addAttachment(this);
             for (String perm : moderatorPermissions) {
@@ -484,7 +491,7 @@ public final class BlockPanel extends JavaPlugin implements Listener {
             }
         }
 
-        String pendingKey = "pending-" + name.toLowerCase(Locale.ROOT);
+        String pendingKey = PanelProtocol.pendingStorageKey(name);
         data.set("players." + pendingKey + ".name", name);
         if (data.getString("players." + pendingKey + ".mode") == null) {
             data.set("players." + pendingKey + ".mode", "SURVIVAL");
@@ -504,7 +511,7 @@ public final class BlockPanel extends JavaPlugin implements Listener {
             } catch (IllegalArgumentException ignored) {
             }
         }
-        String pendingKey = "pending-" + name.toLowerCase(Locale.ROOT);
+        String pendingKey = PanelProtocol.pendingStorageKey(name);
         if (data.getConfigurationSection("players." + pendingKey) != null) {
             return pendingKey;
         }
@@ -646,17 +653,17 @@ public final class BlockPanel extends JavaPlugin implements Listener {
         }
         if (hasShared) {
             for (String key : shared.stringPropertyNames()) {
-                if (!key.startsWith("player.")) {
+                String[] parsed = PanelProtocol.parseSharedPlayerKey(key);
+                if (parsed == null) {
                     continue;
                 }
-                String rest = key.substring(7);
-                int dot = rest.indexOf('.');
-                if (dot < 0) {
-                    continue;
+                String id = parsed[0];
+                String field = parsed[1];
+                if (id.startsWith("pending-.")) {
+                    id = PanelProtocol.pendingStorageKey("." + id.substring("pending-.".length()));
                 }
-                String id = rest.substring(0, dot);
-                String field = rest.substring(dot + 1);
-                data.set("players." + id + "." + field, shared.getProperty(key));
+                Object value = PanelProtocol.parseSharedFieldValue(field, shared.getProperty(key));
+                data.set("players." + id + "." + field, value);
             }
         } else {
             try {

@@ -102,4 +102,25 @@ class PanelProtocolTest {
         assertEquals("Hello", loaded.getProperty("motd"));
         assertFalse(Files.exists(tempDir.resolve("server.properties.panel-tmp")));
     }
+
+    @Test
+    void buildsDotFreePendingStorageKeysForBedrockAndJavaPlayers() {
+        assertEquals("pending-alexcraft", PanelProtocol.pendingStorageKey("AlexCraft"));
+        assertEquals("pending-bedrock-alexphone", PanelProtocol.pendingStorageKey(".AlexPhone"));
+        assertFalse(PanelProtocol.pendingStorageKey(".AlexPhone").contains("."));
+    }
+
+    @Test
+    void parsesSharedPlayerKeysUsingLastDotAndRestoresBooleanKeepInventory() {
+        String[] normal = PanelProtocol.parseSharedPlayerKey("player.550e8400-e29b-41d4-a716-446655440000.keepInventory");
+        assertArrayEquals(new String[]{"550e8400-e29b-41d4-a716-446655440000", "keepInventory"}, normal);
+
+        String[] legacyBedrock = PanelProtocol.parseSharedPlayerKey("player.pending-.alexphone.role");
+        assertArrayEquals(new String[]{"pending-.alexphone", "role"}, legacyBedrock);
+
+        assertNull(PanelProtocol.parseSharedPlayerKey("other.key"));
+        assertEquals(Boolean.TRUE, PanelProtocol.parseSharedFieldValue("keepInventory", "true"));
+        assertEquals(Boolean.FALSE, PanelProtocol.parseSharedFieldValue("keepInventory", "false"));
+        assertEquals("Администратор", PanelProtocol.parseSharedFieldValue("role", "Администратор"));
+    }
 }

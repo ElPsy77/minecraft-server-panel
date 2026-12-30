@@ -3,6 +3,12 @@
 		max_size 105MB
 	}
 
+	@blocked path /api/autostop-state
+	handle @blocked {
+		header Content-Type "application/json; charset=utf-8"
+		respond `{"error":"Forbidden"}` 403
+	}
+
 	@authorized {
 		header X-Panel-Secret {$AGENT_SHARED_SECRET}
 	}

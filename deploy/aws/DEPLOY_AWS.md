@@ -57,6 +57,7 @@ sudo ufw enable
    ```bash
    rsync -avz --progress ./МОЙ_МИР/ ubuntu@<IP_EC2>:/home/ubuntu/mc/world/
    ```
+   > Если Paper уже успел сгенерировать временный мир при первом запуске, предварительно удалите старый `/home/ubuntu/mc/world` или добавьте флаг `--delete` к `rsync`, чтобы старые файлы регионов не смешались с вашим спавном.
 3. Проверьте права и наличие `level.dat`:
    ```bash
    ls -la /home/ubuntu/mc/world/level.dat
@@ -77,7 +78,7 @@ sudo ufw enable
 
 ## 4. Кроссплей ПК (Java) + Телефон (Bedrock)
 
-1. Скачайте актуальные **Geyser-Spigot.jar**, **floodgate-spigot.jar** (совместимые с Paper 26.3) и **Chunky.jar** в `/home/ubuntu/mc/plugins/` (либо загрузите через вкладку **«Сервер и плагины»** в веб-панели).
+1. Скачайте актуальные **Geyser-Spigot.jar**, **floodgate-spigot.jar** (совместимые с Paper 26.3) и **Chunky.jar** в `/home/ubuntu/mc/plugins/` (либо загрузите через вкладку **«Сервер»** в веб-панели).
 2. После первого запуска настройте `/home/ubuntu/mc/plugins/Geyser-Spigot/config.yml`:
    ```yaml
    bedrock:
@@ -96,9 +97,9 @@ sudo ufw enable
 
 ## 5. Секреты, `BlockPanel-2.0.0.jar`, Python-агент, Caddy и `systemd`
 
-1. На своём ПК сгенерируйте хэш пароля и секреты:
+1. На своём ПК сгенерируйте хэш пароля и секреты (без сохранения пароля в `~/.bash_history`):
    ```bash
-   node scripts/hash_password.mjs "<ВАШ_НАДЁЖНЫЙ_ПАРОЛЬ>"
+   read -rsp "Пароль панели: " PANEL_PW && echo && node scripts/hash_password.mjs "$PANEL_PW"; unset PANEL_PW
    ```
    Сохраните значения `PANEL_PASSWORD_HASH`, `SESSION_SIGNING_KEY`, `AGENT_SHARED_SECRET`, `LAMBDA_SECRET`, а также придумайте отдельный случайный `PLUGIN_API_TOKEN`.
 
@@ -109,28 +110,38 @@ sudo ufw enable
    ```
    Скопируйте `BlockPanel-2.0.0.jar` в `/home/ubuntu/mc/plugins/`.
 
-3. Установите Python-агент и конфигурацию на EC2:
+3. Установите Python-агент и **раздельные файлы секретов** (`root:root`, `chmod 600` — `systemd` читает `EnvironmentFile=` от `root` до сброса прав на `User=`):
    ```bash
    sudo mkdir -p /opt/blockpanel /etc/blockpanel
    sudo cp aws-agent/panel_agent.py deploy/aws/mc-autostop.sh /opt/blockpanel/
    sudo chmod +x /opt/blockpanel/panel_agent.py /opt/blockpanel/mc-autostop.sh
-   sudo cp deploy/aws/agent.env.example /etc/blockpanel/agent.env
-   sudo nano /etc/blockpanel/agent.env   # Заполните секреты и DuckDNS (PLUGIN_API_TOKEN == BLOCKPANEL_API_TOKEN)
-   sudo chmod 600 /etc/blockpanel/agent.env
-   sudo chown root:ubuntu /etc/blockpanel/agent.env
-   sudo chmod 640 /etc/blockpanel/agent.env
+
+   # Сверьте состав переменных по шаблону deploy/aws/agent.env.example и создайте 4 файла:
+   # 1) /etc/blockpanel/minecraft.env — BLOCKPANEL_API_TOKEN (для minecraft.service)
+   # 2) /etc/blockpanel/agent.env     — MC_ROOT, MC_SERVICE, AGENT_BIND, AGENT_PORT, PLUGIN_API_URL,
+   #                                    ALLOW_SYSTEM_ACTIONS, AGENT_SHARED_SECRET, PLUGIN_API_TOKEN (для panel-agent.service)
+   # 3) /etc/blockpanel/caddy.env     — DUCKDNS_DOMAIN, AGENT_SHARED_SECRET (для caddy.service)
+   # 4) /etc/blockpanel/ddns.env      — DUCKDNS_SUBDOMAIN, DUCKDNS_TOKEN (для ddns-update.service)
+   sudo nano /etc/blockpanel/minecraft.env
+   sudo nano /etc/blockpanel/agent.env
+   sudo nano /etc/blockpanel/caddy.env
+   sudo nano /etc/blockpanel/ddns.env
+   sudo chown root:root /etc/blockpanel/*.env
+   sudo chmod 600 /etc/blockpanel/*.env
+
    sudo cp deploy/aws/sudoers-blockpanel /etc/sudoers.d/blockpanel
    sudo chmod 440 /etc/sudoers.d/blockpanel
    sudo visudo -cf /etc/sudoers.d/blockpanel
    ```
+   > **Примечание по изоляции `sudo` на AWS Ubuntu AMI:** по умолчанию образ Ubuntu содержит `/etc/sudoers.d/90-cloud-init-users` с правом `ubuntu ALL=(ALL) NOPASSWD:ALL`. Для строгой изоляции минимальных привилегий создайте отдельного системного пользователя `blockpanel` (с доступом к `/home/ubuntu/mc` через группу), укажите его в `panel-agent.service` и замените `ubuntu` на `blockpanel` в `/etc/sudoers.d/blockpanel`.
 
 4. Установите **Caddy** и `systemd`-юниты:
    ```bash
    sudo cp deploy/aws/Caddyfile /etc/caddy/Caddyfile
    sudo cp deploy/aws/systemd/*.service deploy/aws/systemd/*.timer /etc/systemd/system/
-   # Добавьте EnvironmentFile=/etc/blockpanel/agent.env в override для caddy.service:
+   # Добавьте EnvironmentFile=/etc/blockpanel/caddy.env в override для caddy.service:
    sudo mkdir -p /etc/systemd/system/caddy.service.d
-   printf '[Service]\nEnvironmentFile=/etc/blockpanel/agent.env\n' | sudo tee /etc/systemd/system/caddy.service.d/env.conf
+   printf '[Service]\nEnvironmentFile=/etc/blockpanel/caddy.env\n' | sudo tee /etc/systemd/system/caddy.service.d/env.conf
    sudo systemctl daemon-reload
    sudo systemctl enable --now ddns-update.service caddy.service panel-agent.service minecraft.service mc-autostop.timer
    ```

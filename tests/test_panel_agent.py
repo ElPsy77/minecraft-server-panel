@@ -351,6 +351,44 @@ class TestPanelAgent(unittest.TestCase):
         self.assertEqual(cdata["viewDistance"], 10)
         self.assertIn("view-distance=10", (self.root / "server.properties").read_text(encoding="utf-8"))
 
+    def test_rejects_negative_chunk_length_and_forwarded_autostop_and_bad_ints(self):
+        import http.client
+        conn = http.client.HTTPConnection("127.0.0.1", self.agent_srv.server_port, timeout=5)
+        conn.putrequest("POST", "/api/plugins/upload")
+        conn.putheader("X-Panel-Secret", self.secret)
+        conn.putheader("Content-Type", "multipart/form-data; boundary=neg")
+        conn.putheader("Transfer-Encoding", "chunked")
+        conn.endheaders()
+        conn.send(b"-5\r\nhello\r\n0\r\n\r\n")
+        resp = conn.getresponse()
+        body = json.loads(resp.read().decode("utf-8"))
+        conn.close()
+        self.assertEqual(resp.status, 400, f"Expected 400 on negative chunk length, got {resp.status}: {body}")
+
+        code_fwd, _ = self._req("GET", "/api/autostop-state", headers={"_no_secret": True, "X-Forwarded-For": "1.2.3.4"})
+        self.assertEqual(code_fwd, 401)
+
+        code_delay, _ = self._req("POST", "/api/stop/schedule", data={"delaySeconds": "abc"})
+        self.assertEqual(code_delay, 400)
+        code_maint, _ = self._req("POST", "/api/maintenance", data={"enabled": True, "durationMinutes": "nope"})
+        self.assertEqual(code_maint, 400)
+
+    def test_apply_plugins_returns_500_when_restart_fails(self):
+        raw_ok, ctype_ok = multipart_body("AfterRestart.jar", make_valid_jar_bytes())
+        self._req("POST", "/api/plugins/upload", data=raw_ok, headers={"Content-Type": ctype_ok})
+
+        orig_action = self.config.service_action
+        def fail_start(action):
+            if action == "start":
+                return False
+            return orig_action(action)
+        self.config.service_action = fail_start
+        try:
+            code, data = self._req("POST", "/api/plugins/apply", data={"restart": True})
+            self.assertEqual(code, 500, f"Expected 500 when restart fails, got {code}: {data}")
+        finally:
+            self.config.service_action = orig_action
+
 
 if __name__ == "__main__":
     unittest.main()

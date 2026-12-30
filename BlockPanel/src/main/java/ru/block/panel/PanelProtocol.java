@@ -76,6 +76,33 @@ public final class PanelProtocol {
         return uuid != null && uuid.toString().startsWith(FLOODGATE_PREFIX);
     }
 
+    public static String pendingStorageKey(String name) {
+        String lower = name == null ? "" : name.toLowerCase(java.util.Locale.ROOT);
+        if (lower.startsWith(".")) {
+            return "pending-bedrock-" + lower.substring(1);
+        }
+        return "pending-" + lower;
+    }
+
+    public static String[] parseSharedPlayerKey(String propertyKey) {
+        if (propertyKey == null || !propertyKey.startsWith("player.")) {
+            return null;
+        }
+        String rest = propertyKey.substring("player.".length());
+        int lastDot = rest.lastIndexOf('.');
+        if (lastDot <= 0 || lastDot >= rest.length() - 1) {
+            return null;
+        }
+        return new String[]{rest.substring(0, lastDot), rest.substring(lastDot + 1)};
+    }
+
+    public static Object parseSharedFieldValue(String field, String rawValue) {
+        if ("keepInventory".equals(field)) {
+            return Boolean.parseBoolean(rawValue);
+        }
+        return rawValue;
+    }
+
     public static String escapeJson(String value) {
         if (value == null) {
             return "";

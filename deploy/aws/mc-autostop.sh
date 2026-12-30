@@ -15,8 +15,10 @@ reset_counter() {
   exit 0
 }
 
-# Active SSH sessions keep the server awake for admin work
-if who | grep -q . || ss -H -tn state established '( sport = :22 )' | grep -q .; then
+# Avoid grep -q under pipefail (early close triggers SIGPIPE 141)
+SSH_WHO="$(who || true)"
+SSH_SOCKETS="$(ss -H -tn state established '( sport = :22 )' 2>/dev/null || true)"
+if [[ -n "${SSH_WHO}" || -n "${SSH_SOCKETS}" ]]; then
   reset_counter
 fi
 
@@ -26,17 +28,28 @@ if [[ -z "${STATE_JSON}" ]]; then
   exit 0
 fi
 
-SHOULD_RESET="$(python3 - <<'PY' "${STATE_JSON}" "${MIN_UPTIME_SECONDS}" "${WEB_GRACE_SECONDS}"
+# Fallback TCP player check if Paper is running but BlockPanel API timed out (e.g. GC pause or unset token)
+MC_SOCKETS="$(ss -H -tn state established '( sport = :25565 )' 2>/dev/null || true)"
+MC_TCP_BUSY="no"
+if [[ -n "${MC_SOCKETS}" ]]; then
+  MC_TCP_BUSY="yes"
+fi
+
+SHOULD_RESET="$(python3 - <<'PY' "${STATE_JSON}" "${MIN_UPTIME_SECONDS}" "${WEB_GRACE_SECONDS}" "${MC_TCP_BUSY}"
 import json, sys
 data = json.loads(sys.argv[1])
 min_uptime = int(sys.argv[2])
 web_grace = int(sys.argv[3])
+mc_tcp_busy = sys.argv[4] == "yes"
+mc_active = bool(data.get("minecraftActive", False))
+plugin_ready = bool(data.get("pluginReady", False))
 busy = (
     int(data.get("uptimeSeconds", 0)) < min_uptime
     or bool(data.get("maintenanceActive", False))
     or bool(data.get("scheduledStopActive", False))
     or int(data.get("onlinePlayers", 0)) > 0
     or int(data.get("secondsSinceWebActivity", 999999)) < web_grace
+    or (mc_active and not plugin_ready and mc_tcp_busy)
 )
 print("yes" if busy else "no")
 PY
@@ -57,9 +70,9 @@ echo "${COUNT}" > "${COUNTER_FILE}"
 echo "BlockPanel autostop idle streak: ${COUNT}/${IDLE_LIMIT}"
 if [[ "${COUNT}" -ge "${IDLE_LIMIT}" ]]; then
   echo "Idle threshold reached (20 min). Stopping Minecraft cleanly and powering off EC2."
-  systemctl stop minecraft.service || true
-  for _ in $(seq 1 60); do
-    if ! systemctl is-active --quiet minecraft.service; then
+  /usr/bin/systemctl stop minecraft.service || true
+  for _ in $(seq 1 90); do
+    if ! /usr/bin/systemctl is-active --quiet minecraft.service; then
       /sbin/poweroff
       exit 0
     fi

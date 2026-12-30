@@ -223,3 +223,87 @@ test('streams binary jar upload to AWS agent with X-Panel-Secret and proxies wak
   assert.equal(capturedContentType, 'multipart/form-data; boundary=abc');
   assert.deepEqual(Array.from(capturedBytes), Array.from(payload));
 });
+
+test('hashPassword default iterations stay within Cloudflare Workers 100000 cap', async () => {
+  const defaultHash = await hashPassword('some-strong-password');
+  const iters = Number(defaultHash.split('$')[1]);
+  assert.ok(iters >= 10000 && iters <= 100000, `Expected <= 100000 iterations, got ${iters}`);
+});
+
+test('rejects whitespace signing key, handles null JSON bodies safely, resets rate limit on success, and falls back when AUTH_KV throws', async () => {
+  const badEnv = makeEnv(async () => new Response('{}'), { SESSION_SIGNING_KEY: '   ' });
+  const wsRes = await onRequest({
+    request: makeReq('/api/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': '198.51.100.55' },
+      body: JSON.stringify({ password: TEST_PASSWORD }),
+    }),
+    env: badEnv,
+  });
+  assert.equal(wsRes.status, 500);
+
+  const env = makeEnv(async () => new Response('{}'));
+  const nullLogin = await onRequest({
+    request: makeReq('/api/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': '198.51.100.56' },
+      body: 'null',
+    }),
+    env,
+  });
+  assert.equal(nullLogin.status, 400);
+
+  // Rate limit resets on success before reaching 5 failures
+  const ipReset = '198.51.100.70';
+  for (let i = 0; i < 4; i++) {
+    const fail = await onRequest({
+      request: makeReq('/api/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': ipReset },
+        body: JSON.stringify({ password: 'wrong' }),
+      }),
+      env,
+    });
+    assert.equal(fail.status, 401);
+  }
+  await loginAndGetCookie(env, ipReset);
+  const afterReset = await onRequest({
+    request: makeReq('/api/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': ipReset },
+      body: JSON.stringify({ password: 'wrong' }),
+    }),
+    env,
+  });
+  assert.equal(afterReset.status, 401);
+
+  // Broken AUTH_KV falls back to MEMORY_LIMITER instead of failing open
+  const brokenKvEnv = makeEnv(async () => new Response('{}'), {
+    AUTH_KV: {
+      get: async () => { throw new Error('KV down'); },
+      put: async () => { throw new Error('KV down'); },
+      delete: async () => { throw new Error('KV down'); },
+    },
+  });
+  const ipKv = '198.51.100.88';
+  for (let i = 0; i < 5; i++) {
+    const r = await onRequest({
+      request: makeReq('/api/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': ipKv },
+        body: JSON.stringify({ password: 'wrong' }),
+      }),
+      env: brokenKvEnv,
+    });
+    assert.equal(r.status, 401);
+  }
+  const kvLocked = await onRequest({
+    request: makeReq('/api/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': ipKv },
+      body: JSON.stringify({ password: TEST_PASSWORD }),
+    }),
+    env: brokenKvEnv,
+  });
+  assert.equal(kvLocked.status, 429);
+});

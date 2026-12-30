@@ -6,8 +6,8 @@ Before=caddy.service
 
 [Service]
 Type=oneshot
-EnvironmentFile=/etc/blockpanel/agent.env
-ExecStart=/bin/bash -c 'printf "url = \"https://www.duckdns.org/update?domains=%s&token=%s&ip=\"\n" "${DUCKDNS_SUBDOMAIN}" "${DUCKDNS_TOKEN}" | /usr/bin/curl -fsS --retry 5 --retry-delay 2 --config - | grep -q OK'
+EnvironmentFile=/etc/blockpanel/ddns.env
+ExecStart=/bin/bash -c 'printf "url = \"https://www.duckdns.org/update?domains=%s&token=%s&ip=\"\n" "${DUCKDNS_SUBDOMAIN//\"/}" "${DUCKDNS_TOKEN//\"/}" | /usr/bin/curl -fsS --retry 5 --retry-delay 2 --config - | grep -q OK'
 RemainAfterExit=yes
 
 [Install]

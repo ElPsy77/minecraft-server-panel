@@ -437,6 +437,13 @@ p, li {
   padding: 0.05rem 0.35rem;
 }
 
+@media (max-width: 440px) {
+  .tab-btn {
+    padding-inline: 0.625rem;
+    font-size: 0.8125rem;
+  }
+}
+
 /* Workspace container */
 .workspace {
   max-inline-size: 1180px;
