@@ -1,0 +1,18 @@
+{$DUCKDNS_DOMAIN} {
+	request_body {
+		max_size 105MB
+	}
+
+	@authorized {
+		header X-Panel-Secret {$AGENT_SHARED_SECRET}
+	}
+
+	handle @authorized {
+		reverse_proxy 127.0.0.1:8765
+	}
+
+	handle {
+		header Content-Type "application/json; charset=utf-8"
+		respond `{"error":"Forbidden"}` 403
+	}
+}

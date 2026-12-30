@@ -1,0 +1,2 @@
+# Скопируйте в /etc/sudoers.d/blockpanel (chmod 440) и проверьте через visudo -cf /etc/sudoers.d/blockpanel
+ubuntu ALL=(root) NOPASSWD: /usr/bin/systemctl start minecraft.service, /usr/bin/systemctl stop minecraft.service, /usr/bin/systemctl restart minecraft.service, /sbin/poweroff
