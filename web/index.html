@@ -11,41 +11,89 @@
 </head>
 <body>
   <section id="authGate" class="auth-gate">
-    <div class="auth-card">
-      <div class="auth-brand">
-        <span class="brand-mark" aria-hidden="true">
-          <svg viewBox="0 0 28 28" width="26" height="26" fill="none">
-            <path d="M14 2.5 25 8.8v10.4L14 25.5 3 19.2V8.8L14 2.5Z" stroke="currentColor" stroke-width="1.8"/>
-            <path d="m3.5 9.1 10.5 6 10.5-6M14 15.1v10.1" stroke="currentColor" stroke-width="1.8"/>
-          </svg>
-        </span>
-        <div>
-          <h1>BlockPanel</h1>
-          <p class="auth-subtitle">Paper 26.3 · AWS Free Tier · Java + Bedrock</p>
+    <div class="auth-stack">
+      <div class="auth-card guest-card">
+        <div class="auth-brand">
+          <span class="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 28 28" width="26" height="26" fill="none">
+              <path d="M14 2.5 25 8.8v10.4L14 25.5 3 19.2V8.8L14 2.5Z" stroke="currentColor" stroke-width="1.8"/>
+              <path d="m3.5 9.1 10.5 6 10.5-6M14 15.1v10.1" stroke="currentColor" stroke-width="1.8"/>
+            </svg>
+          </span>
+          <div style="flex: 1; min-inline-size: 0;">
+            <h1>BlockPanel</h1>
+            <p class="auth-subtitle">Paper 26.3 · Java (ПК) + Bedrock (Телефон)</p>
+          </div>
+          <span id="guestStatusBadge" class="status-badge" data-tone="warn">Проверка…</span>
+        </div>
+
+        <p id="guestSummary" class="guest-summary">Проверяем состояние сервера…</p>
+
+        <div class="guest-actions">
+          <button type="button" id="guestWakeBtn" class="btn btn-primary" hidden>Разбудить сервер (~60 сек)</button>
+          <button type="button" id="guestRefreshBtn" class="btn btn-ghost">Обновить статус</button>
+        </div>
+
+        <div id="guestBootRail" class="boot-rail" hidden>
+          <div id="guestBootStep1" class="boot-step" data-state="pending">
+            <span class="boot-step-num">1</span>
+            <span>Запуск AWS EC2</span>
+          </div>
+          <div id="guestBootStep2" class="boot-step" data-state="pending">
+            <span class="boot-step-num">2</span>
+            <span>Сеть и DNS</span>
+          </div>
+          <div id="guestBootStep3" class="boot-step" data-state="pending">
+            <span class="boot-step-num">3</span>
+            <span>Загрузка мира</span>
+          </div>
+        </div>
+
+        <div class="guest-addresses">
+          <div class="address-row">
+            <div>
+              <span class="address-label">ПК · Java</span>
+              <span id="guestJavaAddr" class="address-value">—</span>
+            </div>
+            <button type="button" id="guestCopyJavaBtn" class="btn btn-sm">Копировать</button>
+          </div>
+          <div class="address-row">
+            <div>
+              <span class="address-label">Телефон · Bedrock</span>
+              <span id="guestBedrockAddr" class="address-value">—</span>
+            </div>
+            <button type="button" id="guestCopyBedrockBtn" class="btn btn-sm">Копировать</button>
+          </div>
         </div>
       </div>
 
-      <form id="loginForm" class="auth-form">
-        <div class="field-group">
-          <label class="field-label" for="panelPassword">Пароль администратора</label>
-          <div class="password-row">
-            <input
-              id="panelPassword"
-              name="password"
-              type="password"
-              class="text-input"
-              autocomplete="current-password"
-              enterkeyhint="done"
-              required
-              autofocus
-            >
-            <button type="button" id="togglePassword" class="btn btn-ghost" aria-pressed="false" aria-label="Показать пароль">Показать</button>
-          </div>
-          <p class="field-hint">Вход защищён серверной проверкой PBKDF2 и лимитом попыток.</p>
+      <div class="auth-card">
+        <div class="auth-card-head">
+          <h2>Вход администратора</h2>
+          <p class="field-hint">Управление игроками, плагинами, настройками и журналом.</p>
         </div>
-        <p id="loginError" class="form-error" role="alert" aria-live="polite"></p>
-        <button type="submit" id="loginSubmit" class="btn btn-primary">Войти в панель</button>
-      </form>
+
+        <form id="loginForm" class="auth-form">
+          <div class="field-group">
+            <label class="field-label" for="panelPassword">Пароль администратора</label>
+            <div class="password-row">
+              <input
+                id="panelPassword"
+                name="password"
+                type="password"
+                class="text-input"
+                autocomplete="current-password"
+                enterkeyhint="done"
+                required
+              >
+              <button type="button" id="togglePassword" class="btn btn-ghost" aria-pressed="false" aria-label="Показать пароль">Показать</button>
+            </div>
+            <p class="field-hint">Вход защищён серверной проверкой PBKDF2 и лимитом попыток.</p>
+          </div>
+          <p id="loginError" class="form-error" role="alert" aria-live="polite"></p>
+          <button type="submit" id="loginSubmit" class="btn btn-primary">Войти в панель</button>
+        </form>
+      </div>
     </div>
   </section>
 
@@ -75,6 +123,7 @@
             Игроки <span id="tabPlayersCount" class="tab-count">0</span>
           </button>
           <button type="button" role="tab" id="tab-server" class="tab-btn" aria-selected="false" data-tab="server">Сервер</button>
+          <button type="button" role="tab" id="tab-commands" class="tab-btn" aria-selected="false" data-tab="commands">Команды</button>
           <button type="button" role="tab" id="tab-logs" class="tab-btn" aria-selected="false" data-tab="logs">Журнал</button>
         </nav>
       </div>
@@ -364,7 +413,31 @@
         </div>
       </div>
 
-      <!-- Tab 4: Logs -->
+      <!-- Tab 4: Admin & Moderator Commands Reference -->
+      <div id="panel-commands" role="tabpanel" aria-labelledby="tab-commands" hidden>
+        <section class="section-block">
+          <div class="section-head">
+            <div>
+              <h2 id="commandsHeading">Памятка команд (Админ и Модератор)</h2>
+              <p>Вводятся в чате игры (со слэшем <code class="mono">/</code>). Нажмите «Копировать», чтобы вставить команду в игру.</p>
+            </div>
+          </div>
+
+          <div class="toolbar">
+            <div class="segmented" role="group" aria-label="Фильтр по роли">
+              <button type="button" class="seg-btn" data-cmd-role="all" aria-pressed="true">Все</button>
+              <button type="button" class="seg-btn" data-cmd-role="admin" aria-pressed="false">Админ</button>
+              <button type="button" class="seg-btn" data-cmd-role="mod" aria-pressed="false">Модератор</button>
+            </div>
+            <input id="commandSearch" type="search" class="text-input search-input" placeholder="Поиск команды или описания…" aria-label="Поиск команды">
+          </div>
+
+          <div id="commandsContainer" class="cmd-groups"></div>
+          <div id="commandsEmpty" class="empty-box" hidden>По вашему запросу команд не найдено.</div>
+        </section>
+      </div>
+
+      <!-- Tab 5: Logs -->
       <div id="panel-logs" role="tabpanel" aria-labelledby="tab-logs" hidden>
         <section class="section-block">
           <div class="section-head">

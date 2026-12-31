@@ -307,3 +307,81 @@ test('rejects whitespace signing key, handles null JSON bodies safely, resets ra
   });
   assert.equal(kvLocked.status, 429);
 });
+
+test('public guest status returns safe fields only and public wake is rate-limited and CSRF-protected', async () => {
+  let wakeCalls = 0;
+  const env = makeEnv(async (url, opts) => {
+    if (String(url).includes('lambda.example')) {
+      const body = JSON.parse(opts.body);
+      if (body.action === 'status') {
+        return new Response(JSON.stringify({ ok: true, state: 'running', publicIp: '13.51.156.54' }));
+      }
+      if (body.action === 'wake') {
+        wakeCalls += 1;
+        return new Response(JSON.stringify({ ok: true, state: 'pending', waking: true }));
+      }
+    }
+    if (String(url).includes('/api/status')) {
+      return new Response(JSON.stringify({
+        ok: true,
+        minecraftActive: true,
+        pluginReady: true,
+        system: { ramUsedMb: 5500, ramTotalMb: 7775 },
+        paper: { online: 3, maxPlayers: 20, geyser: true, floodgate: true },
+      }));
+    }
+    return new Response('{}', { status: 404 });
+  });
+
+  const statusRes = await onRequest({
+    request: makeReq('/api/public/status', { method: 'GET' }),
+    env,
+  });
+  assert.equal(statusRes.status, 200);
+  const statusData = await statusRes.json();
+  assert.equal(statusData.bootPhase, 'online');
+  assert.equal(statusData.online, 3);
+  assert.equal(statusData.maxPlayers, 20);
+  assert.equal(statusData.geyser, true);
+  assert.equal(statusData.floodgate, true);
+  assert.equal(statusData.publicHost, 'mc.duckdns.org');
+  assert.equal('publicIp' in statusData, false);
+  assert.equal('system' in statusData, false);
+  assert.equal('agent' in statusData, false);
+
+  // Cross-origin public wake blocked with 403
+  const csrfRes = await onRequest({
+    request: makeReq('/api/public/wake', {
+      method: 'POST',
+      headers: { Origin: 'https://evil.example', 'CF-Connecting-IP': '198.51.100.91' },
+    }),
+    env,
+  });
+  assert.equal(csrfRes.status, 403);
+  assert.equal(wakeCalls, 0);
+
+  // Up to 3 public wake calls allowed per window, 4th returns 429
+  const guestIp = '198.51.100.92';
+  for (let i = 0; i < 3; i++) {
+    const r = await onRequest({
+      request: makeReq('/api/public/wake', {
+        method: 'POST',
+        headers: { 'CF-Connecting-IP': guestIp },
+      }),
+      env,
+    });
+    assert.equal(r.status, 200);
+  }
+  assert.equal(wakeCalls, 3);
+
+  const limited = await onRequest({
+    request: makeReq('/api/public/wake', {
+      method: 'POST',
+      headers: { 'CF-Connecting-IP': guestIp },
+    }),
+    env,
+  });
+  assert.equal(limited.status, 429);
+  assert.equal(wakeCalls, 3);
+});
+

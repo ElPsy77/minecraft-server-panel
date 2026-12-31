@@ -2,6 +2,8 @@ const SESSION_COOKIE = 'blockpanel_session';
 const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
 const RATE_WINDOW_MS = 15 * 60 * 1000;
 const RATE_MAX_FAILURES = 5;
+const PUBLIC_WAKE_WINDOW_MS = 10 * 60 * 1000;
+const PUBLIC_WAKE_MAX_CALLS = 3;
 const MAX_LOGIN_BODY_BYTES = 1024;
 
 const MEMORY_LIMITER = new Map();
@@ -177,49 +179,52 @@ function pruneMemoryLimiter(now) {
   }
 }
 
-async function readRateRecord(env, ip) {
+async function readRateRecord(env, ip, { prefix = 'rl', windowMs = RATE_WINDOW_MS } = {}) {
+  const key = `${prefix}:${ip}`;
   const now = Date.now();
   if (env.AUTH_KV) {
     try {
-      const raw = await env.AUTH_KV.get(`rl:${ip}`);
+      const raw = await env.AUTH_KV.get(key);
       if (raw) {
         const rec = JSON.parse(raw);
         if (rec.resetAt > now) return rec;
       }
-      return { count: 0, resetAt: now + RATE_WINDOW_MS };
+      return { count: 0, resetAt: now + windowMs };
     } catch {
       // Fall back to in-isolate limiter instead of failing open.
     }
   }
   pruneMemoryLimiter(now);
-  const existing = MEMORY_LIMITER.get(ip);
+  const existing = MEMORY_LIMITER.get(key);
   if (existing && existing.resetAt > now) return existing;
-  return { count: 0, resetAt: now + RATE_WINDOW_MS };
+  return { count: 0, resetAt: now + windowMs };
 }
 
-async function writeRateRecord(env, ip, record) {
+async function writeRateRecord(env, ip, record, { prefix = 'rl' } = {}) {
+  const key = `${prefix}:${ip}`;
   if (env.AUTH_KV) {
     try {
       const ttlSeconds = Math.max(60, Math.ceil((record.resetAt - Date.now()) / 1000));
-      await env.AUTH_KV.put(`rl:${ip}`, JSON.stringify(record), { expirationTtl: ttlSeconds });
+      await env.AUTH_KV.put(key, JSON.stringify(record), { expirationTtl: ttlSeconds });
       return;
     } catch {
       // Fall back to in-isolate limiter.
     }
   }
   pruneMemoryLimiter(Date.now());
-  MEMORY_LIMITER.set(ip, record);
+  MEMORY_LIMITER.set(key, record);
 }
 
-async function clearRateRecord(env, ip) {
+async function clearRateRecord(env, ip, { prefix = 'rl' } = {}) {
+  const key = `${prefix}:${ip}`;
   if (env.AUTH_KV) {
     try {
-      await env.AUTH_KV.delete(`rl:${ip}`);
+      await env.AUTH_KV.delete(key);
     } catch {
       // Also clear memory fallback below.
     }
   }
-  MEMORY_LIMITER.delete(ip);
+  MEMORY_LIMITER.delete(key);
 }
 
 function checkSameOrigin(request) {
@@ -404,6 +409,58 @@ export async function onRequest(context) {
       { ok: true },
       { 'Set-Cookie': sessionCookieHeader('', request.url, 0) }
     );
+  }
+
+  if (path === '/api/public/status' && method === 'GET') {
+    const lambda = await callLambda(env, 'status');
+    const ec2State = lambda.status === 200 ? (lambda.data.state || 'unknown') : 'unknown';
+    let agent = null;
+    if (ec2State === 'running' && String(env.AWS_AGENT_URL || '').trim() && String(env.AGENT_SHARED_SECRET || '').trim()) {
+      const agentResp = await callAgent(env, 'GET', '/api/status', { timeoutMs: 3500 });
+      if (agentResp.ok) {
+        try {
+          agent = await agentResp.json();
+        } catch {
+          agent = null;
+        }
+      }
+    }
+    const paper = agent?.paper || null;
+    return jsonResponse(200, {
+      ok: true,
+      ec2State,
+      bootPhase: computeBootPhase(ec2State, agent),
+      publicHost: env.PUBLIC_SERVER_HOST || 'server.duckdns.org',
+      javaPort: Number.parseInt(env.JAVA_PORT || '25565', 10) || 25565,
+      bedrockPort: Number.parseInt(env.BEDROCK_PORT || '19132', 10) || 19132,
+      online: paper ? Number(paper.online || 0) : 0,
+      maxPlayers: paper ? Number(paper.maxPlayers || 0) : 0,
+      geyser: Boolean(paper?.geyser),
+      floodgate: Boolean(paper?.floodgate),
+    });
+  }
+
+  if (path === '/api/public/wake' && method === 'POST') {
+    const ip = clientIp(request);
+    const record = await readRateRecord(env, ip, { prefix: 'pwake', windowMs: PUBLIC_WAKE_WINDOW_MS });
+    if (record.count >= PUBLIC_WAKE_MAX_CALLS) {
+      const retryAfterSeconds = Math.max(1, Math.ceil((record.resetAt - Date.now()) / 1000));
+      return jsonResponse(
+        429,
+        { error: 'Запрос на пробуждение уже отправлен. Подождите пару минут.', retryAfterSeconds },
+        { 'Retry-After': String(retryAfterSeconds) }
+      );
+    }
+    await writeRateRecord(env, ip, { count: record.count + 1, resetAt: record.resetAt }, { prefix: 'pwake' });
+    const lambda = await callLambda(env, 'wake');
+    if (lambda.status !== 200) {
+      return jsonResponse(lambda.status, { error: lambda.data?.error || 'Не удалось разбудить сервер' });
+    }
+    return jsonResponse(200, {
+      ok: true,
+      state: lambda.data?.state || 'pending',
+      waking: Boolean(lambda.data?.waking),
+    });
   }
 
   const sessionToken = getCookie(request, SESSION_COOKIE);

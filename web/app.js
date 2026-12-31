@@ -2,10 +2,13 @@ const state = {
   authenticated: false,
   activeTab: 'overview',
   overview: null,
+  guestStatus: null,
   players: [],
   playerFilter: 'all',
+  cmdRole: 'all',
   logLevel: 'all',
   pollTimer: null,
+  guestPollTimer: null,
   stopCountdownAt: 0,
   stopSleepEc2: false,
   toastTimer: null,
@@ -65,11 +68,20 @@ function showAuthGate(errorText = '') {
   el('appShell').hidden = true;
   el('authGate').hidden = false;
   el('loginError').textContent = errorText;
-  el('panelPassword').focus();
+  refreshGuestStatus(true);
+  if (!state.guestPollTimer) {
+    state.guestPollTimer = setInterval(() => {
+      if (!state.authenticated) {
+        refreshGuestStatus(true);
+      }
+    }, 10000);
+  }
 }
 
 function showAppShell() {
   state.authenticated = true;
+  clearInterval(state.guestPollTimer);
+  state.guestPollTimer = null;
   el('authGate').hidden = true;
   el('appShell').hidden = false;
   if (!state.pollTimer) {
@@ -161,6 +173,8 @@ function selectTab(tabId) {
   } else if (tabId === 'server' && state.overview?.agent) {
     loadPlugins();
     loadChunks();
+  } else if (tabId === 'commands') {
+    renderCommands();
   } else if (tabId === 'logs' && state.overview?.agent) {
     loadLogs();
   }
@@ -567,6 +581,342 @@ async function loadLogs() {
   }
 }
 
+const COMMANDS_CATALOG = [
+  {
+    group: 'Белый список (ПК Java + Телефон Bedrock)',
+    items: [
+      {
+        role: 'mod',
+        cmd: '/fwhitelist add <Xbox_ник>',
+        copy: '/fwhitelist add ',
+        desc: 'Добавляет игрока с телефона (Bedrock / Floodgate) в белый список сервера.',
+        note: 'Важно: пиши Xbox-ник БЕЗ точки в начале (например: /fwhitelist add LaudableGoat202) — Floodgate сам найдёт его Xbox XUID.',
+      },
+      {
+        role: 'mod',
+        cmd: '/fwhitelist remove <Xbox_ник>',
+        copy: '/fwhitelist remove ',
+        desc: 'Удаляет Bedrock-игрока (телефон) из белого списка.',
+      },
+      {
+        role: 'mod',
+        cmd: '/whitelist add <ник>',
+        copy: '/whitelist add ',
+        desc: 'Добавляет игрока с ПК (Java Edition) в белый список.',
+      },
+      {
+        role: 'mod',
+        cmd: '/whitelist remove <ник>',
+        copy: '/whitelist remove ',
+        desc: 'Удаляет игрока с ПК (Java Edition) из белого списка.',
+      },
+      {
+        role: 'mod',
+        cmd: '/whitelist list',
+        copy: '/whitelist list',
+        desc: 'Показывает всех игроков, добавленных в белый список (и Java, и Bedrock).',
+      },
+      {
+        role: 'admin',
+        cmd: '/whitelist on | off',
+        copy: '/whitelist on',
+        desc: 'Включает или выключает проверку белого списка на сервере.',
+        note: 'При online-mode=false лучше держать whitelist включённым.',
+      },
+    ],
+  },
+  {
+    group: 'Модерация и игроки',
+    items: [
+      {
+        role: 'mod',
+        cmd: '/list',
+        copy: '/list',
+        desc: 'Показывает список всех игроков, которые сейчас на сервере.',
+      },
+      {
+        role: 'mod',
+        cmd: '/kick <ник> [причина]',
+        copy: '/kick ',
+        desc: 'Отключает игрока с сервера с указанием причины (он сможет зайти снова).',
+      },
+      {
+        role: 'mod',
+        cmd: '/ban <ник> [причина]',
+        copy: '/ban ',
+        desc: 'Навсегда блокирует вход игрока на сервер.',
+      },
+      {
+        role: 'mod',
+        cmd: '/pardon <ник>',
+        copy: '/pardon ',
+        desc: 'Снимает бан с игрока и снова разрешает ему вход.',
+      },
+      {
+        role: 'mod',
+        cmd: '/banlist',
+        copy: '/banlist',
+        desc: 'Показывает список всех забаненных игроков.',
+      },
+      {
+        role: 'mod',
+        cmd: '/tp <кого> <к_кому>',
+        copy: '/tp ',
+        desc: 'Телепортирует одного игрока к другому (или к координатам: /tp <ник> <X> <Y> <Z>).',
+      },
+      {
+        role: 'mod',
+        cmd: '/gamemode survival|creative|adventure|spectator <ник>',
+        copy: '/gamemode survival ',
+        desc: 'Меняет режим игры указанному игроку (выживание, творческий, приключение, наблюдатель).',
+      },
+      {
+        role: 'mod',
+        cmd: '/say <сообщение>',
+        copy: '/say ',
+        desc: 'Отправляет объявление в общий чат от имени сервера (видят все игроки).',
+      },
+    ],
+  },
+  {
+    group: 'Мир, спавн, время и правила',
+    items: [
+      {
+        role: 'mod',
+        cmd: '/time set day | night',
+        copy: '/time set day',
+        desc: 'Переключает время суток на день или ночь.',
+      },
+      {
+        role: 'mod',
+        cmd: '/weather clear | rain | thunder',
+        copy: '/weather clear',
+        desc: 'Очищает погоду или включает дождь/грозу.',
+      },
+      {
+        role: 'admin',
+        cmd: '/setworldspawn <X> <Y> <Z>',
+        copy: '/setworldspawn ',
+        desc: 'Устанавливает общую точку спавна мира (для новых игроков и при смерти без кровати).',
+      },
+      {
+        role: 'mod',
+        cmd: '/spawnpoint <ник> <X> <Y> <Z>',
+        copy: '/spawnpoint ',
+        desc: 'Устанавливает личную точку возрождения конкретному игроку.',
+      },
+      {
+        role: 'admin',
+        cmd: '/difficulty peaceful|easy|normal|hard',
+        copy: '/difficulty normal',
+        desc: 'Меняет сложность игры на сервере.',
+      },
+      {
+        role: 'admin',
+        cmd: '/gamerule keepInventory true | false',
+        copy: '/gamerule keepInventory true',
+        desc: 'Включает или выключает сохранение инвентаря после смерти глобально для всего мира.',
+        note: 'Персональное сохранение вещей для отдельных игроков удобно включать во вкладке «Игроки».',
+      },
+      {
+        role: 'admin',
+        cmd: '/gamerule doDaylightCycle true | false',
+        copy: '/gamerule doDaylightCycle false',
+        desc: 'Включает или замораживает смену дня и ночи.',
+      },
+    ],
+  },
+  {
+    group: 'Права, выдача предметов и эффекты (Админ)',
+    items: [
+      {
+        role: 'admin',
+        cmd: '/op <ник>',
+        copy: '/op ',
+        desc: 'Выдаёт игроку полные права администратора (OP) на сервере.',
+        note: 'Для игрока с телефона указывай ник с точкой (например: /op .LaudableGoat202) или выдай роль во вкладке «Игроки».',
+      },
+      {
+        role: 'admin',
+        cmd: '/deop <ник>',
+        copy: '/deop ',
+        desc: 'Забирает права администратора (OP) у игрока.',
+      },
+      {
+        role: 'admin',
+        cmd: '/give <ник> <предмет> [кол-во]',
+        copy: '/give ',
+        desc: 'Выдаёт предмет в инвентарь игрока (например: /give bootcamp minecraft:elytra 1).',
+      },
+      {
+        role: 'admin',
+        cmd: '/effect give <ник> <эффект> <секунды>',
+        copy: '/effect give ',
+        desc: 'Накладывает эффект на игрока (например: night_vision, speed, regeneration).',
+      },
+      {
+        role: 'admin',
+        cmd: '/clear <ник>',
+        copy: '/clear ',
+        desc: 'Полностью очищает инвентарь указанного игрока.',
+      },
+    ],
+  },
+  {
+    group: 'Производительность, карта, Chunky и кроссплей (Админ)',
+    items: [
+      {
+        role: 'admin',
+        cmd: '/tps',
+        copy: '/tps',
+        desc: 'Показывает тики в секунду за 1, 5 и 15 минут (норма — 20.0 TPS).',
+      },
+      {
+        role: 'admin',
+        cmd: '/mspt',
+        copy: '/mspt',
+        desc: 'Показывает время обработки одного тика в миллисекундах (норма — ниже 50 мс).',
+      },
+      {
+        role: 'admin',
+        cmd: '/save-all',
+        copy: '/save-all',
+        desc: 'Принудительно сохраняет все чанки мира и данные игроков на диск.',
+      },
+      {
+        role: 'admin',
+        cmd: '/worldborder center <X> <Z>  и  /worldborder set <размер>',
+        copy: '/worldborder set 8000',
+        desc: 'Задаёт центр и размер границы мира, чтобы игроки не раздули диск NVMe на десятки гигабайт.',
+      },
+      {
+        role: 'admin',
+        cmd: '/chunky center <X> <Z>  →  /chunky radius 4000  →  /chunky start',
+        copy: '/chunky progress',
+        desc: 'Предгенерация чанков вокруг спавна (убирает лаги при исследовании мира).',
+        note: 'Перед запуском /chunky start включи «Режим обслуживания (2 ч)» во вкладке «Обзор», чтобы авто-сон не выключил EC2.',
+      },
+      {
+        role: 'admin',
+        cmd: '/chunky pause | cancel',
+        copy: '/chunky pause',
+        desc: 'Ставит на паузу или отменяет текущую предгенерацию чанков Chunky.',
+      },
+      {
+        role: 'admin',
+        cmd: '/geyser version',
+        copy: '/geyser version',
+        desc: 'Показывает версию Geyser и поддерживаемые версии Minecraft Bedrock на телефонах.',
+      },
+    ],
+  },
+];
+
+function renderCommands() {
+  const container = el('commandsContainer');
+  if (!container) return;
+  const q = (el('commandSearch')?.value || '').trim().toLowerCase();
+  const role = state.cmdRole;
+
+  let totalShown = 0;
+  const html = COMMANDS_CATALOG.map((group) => {
+    const items = group.items.filter((item) => {
+      if (role !== 'all' && item.role !== role) return false;
+      if (!q) return true;
+      const hay = `${item.cmd} ${item.desc} ${item.note || ''} ${group.group}`.toLowerCase();
+      return hay.includes(q);
+    });
+    totalShown += items.length;
+    if (!items.length) return '';
+    return `
+      <section class="cmd-group">
+        <h3 class="cmd-group-title">${escapeHtml(group.group)}</h3>
+        <ul class="cmd-list">
+          ${items.map((item) => {
+            const roleLabel = item.role === 'admin' ? 'Админ' : 'Модератор';
+            const roleTone = item.role === 'admin' ? 'warn' : 'bedrock';
+            return `
+              <li class="cmd-item">
+                <div class="cmd-main">
+                  <div class="cmd-head">
+                    <span class="status-badge" data-tone="${roleTone}" data-plain="true">${roleLabel}</span>
+                    <code class="cmd-syntax">${escapeHtml(item.cmd)}</code>
+                  </div>
+                  <p class="cmd-desc">${escapeHtml(item.desc)}</p>
+                  ${item.note ? `<p class="cmd-note">${escapeHtml(item.note)}</p>` : ''}
+                </div>
+                <button type="button" class="btn btn-sm" data-copy-cmd="${escapeHtml(item.copy)}">Копировать</button>
+              </li>
+            `;
+          }).join('')}
+        </ul>
+      </section>
+    `;
+  }).join('');
+
+  container.innerHTML = html;
+  el('commandsEmpty').hidden = totalShown > 0;
+}
+
+function renderGuestStatus(data) {
+  state.guestStatus = data;
+  const phase = data?.bootPhase || 'unknown';
+  const host = data?.publicHost || 'server.duckdns.org';
+  const javaPort = data?.javaPort || 25565;
+  const bedrockPort = data?.bedrockPort || 19132;
+
+  const badge = el('guestStatusBadge');
+  const statusMap = {
+    sleeping: { text: 'Спит · $0/ч', tone: 'muted' },
+    ec2_starting: { text: 'Запуск EC2…', tone: 'warn' },
+    ec2_booting: { text: 'Сеть и DNS…', tone: 'warn' },
+    paper_starting: { text: 'Загрузка мира…', tone: 'warn' },
+    paper_stopped: { text: 'Paper остановлен', tone: 'warn' },
+    stopping: { text: 'Выключение…', tone: 'warn' },
+    online: { text: `Онлайн · ${data.online ?? 0}/${data.maxPlayers || 20}`, tone: 'ok' },
+    unknown: { text: 'Недоступен', tone: 'danger' },
+  };
+  const info = statusMap[phase] || statusMap.unknown;
+  badge.textContent = info.text;
+  badge.dataset.tone = info.tone;
+
+  const summaryMap = {
+    sleeping: 'Сервер сейчас спит для экономии ресурсов. Нажми «Разбудить сервер» — через ~60 секунд можно заходить с ПК и телефона.',
+    ec2_starting: 'Сервер просыпается (шаг 1/3: запуск AWS EC2). Страница обновится автоматически.',
+    ec2_booting: 'Виртуальная машина запущена (шаг 2/3: обновление DNS и запуск агента).',
+    paper_starting: 'Почти готово (шаг 3/3: загрузка мира Paper и плагинов Geyser/Floodgate).',
+    paper_stopped: 'Машина включена, но сам Minecraft-сервер остановлен администратором.',
+    stopping: 'Сервер сохраняет мир и засыпает…',
+    online: 'Сервер онлайн и готов к игре! Подключайся по адресам ниже.',
+    unknown: 'Не удалось получить статус сервера. Попробуйте обновить чуть позже.',
+  };
+  el('guestSummary').textContent = summaryMap[phase] || summaryMap.unknown;
+
+  el('guestWakeBtn').hidden = phase !== 'sleeping';
+
+  const showRail = ['ec2_starting', 'ec2_booting', 'paper_starting'].includes(phase);
+  el('guestBootRail').hidden = !showRail;
+  if (showRail) {
+    el('guestBootStep1').dataset.state = phase === 'ec2_starting' ? 'active' : 'done';
+    el('guestBootStep2').dataset.state = phase === 'ec2_booting' ? 'active' : phase === 'paper_starting' ? 'done' : 'pending';
+    el('guestBootStep3').dataset.state = phase === 'paper_starting' ? 'active' : 'pending';
+  }
+
+  el('guestJavaAddr').textContent = `${host}:${javaPort}`;
+  el('guestBedrockAddr').textContent = `${host} · порт ${bedrockPort}`;
+}
+
+async function refreshGuestStatus(silent = false) {
+  try {
+    const resp = await fetch('/api/public/status', { credentials: 'same-origin' });
+    const data = await resp.json();
+    if (!resp.ok) throw new Error(data.error || `HTTP ${resp.status}`);
+    renderGuestStatus(data);
+  } catch (err) {
+    if (!silent) notify(err.message || 'Не удалось обновить статус');
+  }
+}
+
 async function copyText(text, label) {
   try {
     await navigator.clipboard.writeText(text);
@@ -901,6 +1251,57 @@ function bindEvents() {
     } catch (err) {
       notify(err.message);
     }
+  });
+
+  // Guest wake & copy buttons
+  el('guestRefreshBtn').addEventListener('click', () => refreshGuestStatus(false));
+  el('guestWakeBtn').addEventListener('click', async () => {
+    const btn = el('guestWakeBtn');
+    btn.disabled = true;
+    try {
+      const resp = await fetch('/api/public/wake', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: '{}',
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok || data.error) {
+        throw new Error(data.error || `Ошибка HTTP ${resp.status}`);
+      }
+      notify('Команда пробуждения отправлена! Сервер запустится примерно за 60 секунд.');
+      await refreshGuestStatus(true);
+    } catch (err) {
+      notify(err.message || 'Не удалось разбудить сервер');
+    } finally {
+      btn.disabled = false;
+    }
+  });
+  el('guestCopyJavaBtn').addEventListener('click', () => {
+    const host = state.guestStatus?.publicHost || 'server.duckdns.org';
+    const port = state.guestStatus?.javaPort || 25565;
+    copyText(`${host}:${port}`, 'Java-адрес');
+  });
+  el('guestCopyBedrockBtn').addEventListener('click', () => {
+    const host = state.guestStatus?.publicHost || 'server.duckdns.org';
+    copyText(host, 'Bedrock-адрес');
+  });
+
+  // Commands reference filters, search, and copy
+  document.querySelectorAll('[data-cmd-role]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.cmdRole = btn.dataset.cmdRole;
+      document.querySelectorAll('[data-cmd-role]').forEach((b) => {
+        b.setAttribute('aria-pressed', String(b === btn));
+      });
+      renderCommands();
+    });
+  });
+  el('commandSearch').addEventListener('input', renderCommands);
+  el('commandsContainer').addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-copy-cmd]');
+    if (!btn) return;
+    copyText(btn.dataset.copyCmd, 'Команда');
   });
 
   // Logs

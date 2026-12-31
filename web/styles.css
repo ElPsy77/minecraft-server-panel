@@ -115,23 +115,57 @@ p, li {
   outline-offset: 2px;
 }
 
-/* Sign-in gate */
+/* Sign-in gate + guest wake card */
 .auth-gate {
   min-block-size: 100svh;
   display: grid;
   align-content: start;
   justify-items: center;
-  padding: clamp(2rem, 12vh, 6rem) 1rem 2rem;
+  padding: clamp(1.5rem, 8vh, 4.5rem) 1rem 2.5rem;
+}
+
+.auth-stack {
+  inline-size: min(520px, 100%);
+  display: grid;
+  gap: 1rem;
 }
 
 .auth-card {
-  inline-size: min(400px, 100%);
+  inline-size: 100%;
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius);
-  padding: 1.75rem;
+  padding: 1.5rem;
   display: grid;
-  gap: 1.25rem;
+  gap: 1.1rem;
+}
+
+.auth-card-head {
+  display: grid;
+  gap: 0.25rem;
+}
+
+.auth-card-head h2 {
+  font-size: 1rem;
+  font-weight: 600;
+}
+
+.guest-summary {
+  font-size: 0.875rem;
+  color: var(--muted);
+}
+
+.guest-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.guest-addresses {
+  display: grid;
+  gap: 0.5rem;
+  padding-block-start: 0.85rem;
+  border-block-start: 1px solid var(--border);
 }
 
 .auth-brand {
@@ -1014,6 +1048,83 @@ p, li {
   flex-wrap: wrap;
   align-items: center;
   gap: 0.45rem;
+}
+
+/* Commands reference */
+.cmd-groups {
+  display: grid;
+  gap: 1.25rem;
+}
+
+.cmd-group {
+  display: grid;
+  gap: 0.6rem;
+}
+
+.cmd-group-title {
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--text);
+  padding-block-end: 0.4rem;
+  border-block-end: 1px solid var(--border);
+}
+
+.cmd-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.5rem;
+}
+
+.cmd-item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 0.5rem 0.75rem;
+  padding: 0.7rem 0.85rem;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+
+.cmd-main {
+  display: grid;
+  gap: 0.3rem;
+  min-inline-size: 0;
+}
+
+.cmd-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.cmd-syntax {
+  font-family: var(--font-mono);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.cmd-desc {
+  font-size: 0.8125rem;
+  color: var(--muted);
+  line-height: 1.45;
+}
+
+.cmd-note {
+  font-size: 0.75rem;
+  color: hsl(206 60% 76%);
+  line-height: 1.4;
+}
+
+@media (max-width: 520px) {
+  .cmd-item {
+    grid-template-columns: 1fr;
+  }
 }
 
 /* Log viewer */
