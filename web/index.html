@@ -1,0 +1,471 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#111317">
+  <meta name="description" content="Панель управления сервером Minecraft Paper 26.3 на AWS Free Tier с поддержкой Java и Bedrock.">
+  <title>BlockPanel — управление сервером AWS</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 28 28' fill='none'%3E%3Crect width='28' height='28' rx='6' fill='%23181b20'/%3E%3Cpath d='M14 4 23 9.2v9.6L14 24 5 18.8V9.2L14 4Z' stroke='%23eef1f4' stroke-width='1.8'/%3E%3Cpath d='m5.5 9.5 8.5 5 8.5-5M14 14.5v9.2' stroke='%23eef1f4' stroke-width='1.8'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <section id="authGate" class="auth-gate">
+    <div class="auth-card">
+      <div class="auth-brand">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 28 28" width="26" height="26" fill="none">
+            <path d="M14 2.5 25 8.8v10.4L14 25.5 3 19.2V8.8L14 2.5Z" stroke="currentColor" stroke-width="1.8"/>
+            <path d="m3.5 9.1 10.5 6 10.5-6M14 15.1v10.1" stroke="currentColor" stroke-width="1.8"/>
+          </svg>
+        </span>
+        <div>
+          <h1>BlockPanel</h1>
+          <p class="auth-subtitle">Paper 26.3 · AWS Free Tier · Java + Bedrock</p>
+        </div>
+      </div>
+
+      <form id="loginForm" class="auth-form">
+        <div class="field-group">
+          <label class="field-label" for="panelPassword">Пароль администратора</label>
+          <div class="password-row">
+            <input
+              id="panelPassword"
+              name="password"
+              type="password"
+              class="text-input"
+              autocomplete="current-password"
+              enterkeyhint="done"
+              required
+              autofocus
+            >
+            <button type="button" id="togglePassword" class="btn btn-ghost" aria-pressed="false" aria-label="Показать пароль">Показать</button>
+          </div>
+          <p class="field-hint">Вход защищён серверной проверкой PBKDF2 и лимитом попыток.</p>
+        </div>
+        <p id="loginError" class="form-error" role="alert" aria-live="polite"></p>
+        <button type="submit" id="loginSubmit" class="btn btn-primary">Войти в панель</button>
+      </form>
+    </div>
+  </section>
+
+  <div id="appShell" hidden>
+    <header class="app-header">
+      <div class="header-inner">
+        <div class="topbar">
+          <div class="brand-group">
+            <span class="brand-mark" aria-hidden="true">
+              <svg viewBox="0 0 28 28" width="24" height="24" fill="none">
+                <path d="M14 2.5 25 8.8v10.4L14 25.5 3 19.2V8.8L14 2.5Z" stroke="currentColor" stroke-width="1.8"/>
+                <path d="m3.5 9.1 10.5 6 10.5-6M14 15.1v10.1" stroke="currentColor" stroke-width="1.8"/>
+              </svg>
+            </span>
+            <h1>BlockPanel · AWS Paper 26.3</h1>
+          </div>
+          <div class="topbar-meta">
+            <span id="headerStatusBadge" class="status-badge" data-tone="warn">Проверка…</span>
+            <span id="headerMaintenanceBadge" class="status-badge" data-tone="warn" data-plain="true" hidden>Обслуживание</span>
+            <button type="button" id="logoutBtn" class="btn btn-ghost btn-sm">Выйти</button>
+          </div>
+        </div>
+
+        <nav class="tablist" role="tablist" aria-label="Разделы управления">
+          <button type="button" role="tab" id="tab-overview" class="tab-btn" aria-selected="true" data-tab="overview">Обзор</button>
+          <button type="button" role="tab" id="tab-players" class="tab-btn" aria-selected="false" data-tab="players">
+            Игроки <span id="tabPlayersCount" class="tab-count">0</span>
+          </button>
+          <button type="button" role="tab" id="tab-server" class="tab-btn" aria-selected="false" data-tab="server">Сервер</button>
+          <button type="button" role="tab" id="tab-logs" class="tab-btn" aria-selected="false" data-tab="logs">Журнал</button>
+        </nav>
+      </div>
+    </header>
+
+    <main class="workspace">
+      <!-- Tab 1: Overview -->
+      <div id="panel-overview" role="tabpanel" aria-labelledby="tab-overview">
+        <div class="panel-stack">
+          <div id="operationErrorBanner" class="banner banner-danger" role="alert" hidden>
+            <div>
+              <strong>Последнее действие не выполнено</strong>
+              <span id="operationErrorText"></span>
+            </div>
+          </div>
+
+          <div id="scheduledStopBanner" class="banner banner-warn" role="status" hidden>
+            <div>
+              <strong id="scheduledStopTitle">Остановка запланирована</strong>
+              <span id="scheduledStopText"></span>
+            </div>
+            <button type="button" id="cancelStopBtn" class="btn btn-warn btn-sm">Отменить таймер</button>
+          </div>
+
+          <section class="section-block" aria-labelledby="lifecycleHeading">
+            <div class="lifecycle-row">
+              <div class="lifecycle-copy">
+                <h2 id="lifecycleHeading">Состояние сервера</h2>
+                <p id="lifecycleSummary">Загрузка состояния AWS EC2 и Paper…</p>
+              </div>
+              <div class="lifecycle-actions">
+                <button type="button" id="wakeServerBtn" class="btn btn-primary" hidden>Разбудить сервер (~60 сек)</button>
+                <button type="button" id="startPaperBtn" class="btn btn-primary" hidden>Запустить Paper</button>
+                <button type="button" id="openStopDialogBtn" class="btn" hidden>Запланировать стоп</button>
+                <button type="button" id="toggleMaintenanceBtn" class="btn" hidden>Режим обслуживания (2 ч)</button>
+                <button type="button" id="sleepNowBtn" class="btn btn-danger" hidden>Усыпить сейчас ($0/ч)</button>
+                <button type="button" id="refreshOverviewBtn" class="btn btn-ghost">Обновить</button>
+              </div>
+            </div>
+
+            <div id="bootRail" class="boot-rail" hidden>
+              <div id="bootStep1" class="boot-step" data-state="pending">
+                <span class="boot-step-num">1</span>
+                <span>Запуск AWS EC2</span>
+              </div>
+              <div id="bootStep2" class="boot-step" data-state="pending">
+                <span class="boot-step-num">2</span>
+                <span>Связь с агентом (DuckDNS/Caddy)</span>
+              </div>
+              <div id="bootStep3" class="boot-step" data-state="pending">
+                <span class="boot-step-num">3</span>
+                <span>Загрузка Paper + Geyser</span>
+              </div>
+            </div>
+          </section>
+
+          <section class="section-block" aria-labelledby="connHeading">
+            <div class="section-head">
+              <div>
+                <h2 id="connHeading">Подключение игроков (ПК + Телефон)</h2>
+                <p>Один мир для Java Edition и Bedrock Edition через Geyser + Floodgate.</p>
+              </div>
+              <span id="crossplayBadge" class="status-badge" data-plain="true">Ожидание запуска</span>
+            </div>
+            <div class="connection-grid">
+              <div class="conn-item">
+                <div class="conn-head">
+                  <span class="conn-title">ПК · Java Edition</span>
+                  <span class="field-hint">TCP</span>
+                </div>
+                <div class="address-row">
+                  <span id="javaAddressValue" class="address-value">—</span>
+                  <button type="button" id="copyJavaBtn" class="btn btn-sm">Копировать</button>
+                </div>
+              </div>
+
+              <div class="conn-item">
+                <div class="conn-head">
+                  <span class="conn-title">Телефон · Bedrock Edition</span>
+                  <span class="field-hint">UDP · Geyser + Floodgate</span>
+                </div>
+                <div class="address-row">
+                  <div>
+                    <span class="address-label">Адрес</span>
+                    <span id="bedrockHostValue" class="address-value">—</span>
+                  </div>
+                  <button type="button" id="copyBedrockHostBtn" class="btn btn-sm">Копировать</button>
+                </div>
+                <div class="address-row">
+                  <div>
+                    <span class="address-label">Порт</span>
+                    <span id="bedrockPortValue" class="address-value">19132</span>
+                  </div>
+                  <button type="button" id="copyBedrockPortBtn" class="btn btn-sm">Копировать</button>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <section class="section-block" aria-labelledby="vitalsHeading">
+            <div class="section-head">
+              <div>
+                <h2 id="vitalsHeading">Ресурсы AWS m7i-flex.large</h2>
+                <p id="vitalsNote">Данные появятся, когда инстанс EC2 выйдет из спящего режима.</p>
+              </div>
+            </div>
+            <div class="vitals-grid">
+              <div class="meter-row">
+                <div class="meter-top">
+                  <span class="meter-label">Оперативная память (RAM)</span>
+                  <span id="ramValue" class="meter-value">—</span>
+                </div>
+                <div class="meter-track"><div id="ramBar" class="meter-fill" style="inline-size: 0%"></div></div>
+                <span id="ramHint" class="meter-sub">При нагрузке выше 90% риск OOM-остановки процесса Java.</span>
+              </div>
+
+              <div class="meter-row">
+                <div class="meter-top">
+                  <span class="meter-label">Swap-файл (страховка от OOM)</span>
+                  <span id="swapValue" class="meter-value">—</span>
+                </div>
+                <div class="meter-track"><div id="swapBar" class="meter-fill" style="inline-size: 0%"></div></div>
+                <span id="swapHint" class="meter-sub">Рекомендуется 2 ГБ /swapfile с vm.swappiness=10.</span>
+              </div>
+
+              <div class="meter-row">
+                <div class="meter-top">
+                  <span class="meter-label">Диск NVMe</span>
+                  <span id="diskValue" class="meter-value">—</span>
+                </div>
+                <div class="meter-track"><div id="diskBar" class="meter-fill" style="inline-size: 0%"></div></div>
+                <span id="worldSizeHint" class="meter-sub">Активный мир: —</span>
+              </div>
+
+              <dl class="kv-grid">
+                <div class="kv-cell">
+                  <dt>TPS (1м / 5м)</dt>
+                  <dd id="tpsValue">—</dd>
+                </div>
+                <div class="kv-cell">
+                  <dt>MSPT</dt>
+                  <dd id="msptValue">—</dd>
+                </div>
+                <div class="kv-cell">
+                  <dt id="cpuLoadLabel">CPU Load</dt>
+                  <dd id="cpuLoadValue">—</dd>
+                </div>
+                <div class="kv-cell">
+                  <dt>Онлайн</dt>
+                  <dd id="onlineValue">—</dd>
+                </div>
+              </dl>
+            </div>
+          </section>
+        </div>
+      </div>
+
+      <!-- Tab 2: Players -->
+      <div id="panel-players" role="tabpanel" aria-labelledby="tab-players" hidden>
+        <section class="section-block">
+          <div class="section-head">
+            <div>
+              <h2 id="playersHeading">Игроки</h2>
+              <p>Поддерживаются аккаунты Java и Bedrock (префикс точки у Floodgate).</p>
+            </div>
+            <button type="button" id="openAddPlayerBtn" class="btn btn-primary">Добавить игрока</button>
+          </div>
+
+          <div class="toolbar">
+            <div class="segmented" role="group" aria-label="Фильтр игроков">
+              <button type="button" class="seg-btn" data-filter="all" aria-pressed="true">Все (<span id="filterAllCount">0</span>)</button>
+              <button type="button" class="seg-btn" data-filter="online" aria-pressed="false">В сети (<span id="filterOnlineCount">0</span>)</button>
+              <button type="button" class="seg-btn" data-filter="offline" aria-pressed="false">Не в сети (<span id="filterOfflineCount">0</span>)</button>
+            </div>
+            <input id="playerSearch" type="search" class="text-input search-input" placeholder="Поиск по нику… (Ctrl+K)" aria-label="Поиск игрока">
+          </div>
+
+          <div tabindex="0" role="region" aria-labelledby="playersHeading" class="table-wrapper">
+            <table class="players-table">
+              <thead>
+                <tr>
+                  <th scope="col">Игрок</th>
+                  <th scope="col">Статус</th>
+                  <th scope="col">Режим игры</th>
+                  <th scope="col">Сохранять вещи</th>
+                  <th scope="col">Роль</th>
+                  <th scope="col">Последний вход</th>
+                </tr>
+              </thead>
+              <tbody id="playersBody"></tbody>
+            </table>
+            <div id="playersEmpty" class="empty-box" hidden>Список игроков пуст или Paper ещё не запущен.</div>
+          </div>
+        </section>
+      </div>
+
+      <!-- Tab 3: Server & Plugins -->
+      <div id="panel-server" role="tabpanel" aria-labelledby="tab-server" hidden>
+        <div class="panel-stack">
+          <div class="split-grid">
+            <section class="section-block" aria-labelledby="chunksHeading">
+              <div class="section-head">
+                <div>
+                  <h2 id="chunksHeading">Прогрузка чанков</h2>
+                  <p>Влияет на 20 TPS, потребление ОЗУ и исходящий трафик AWS (лимит 100 ГБ/мес).</p>
+                </div>
+              </div>
+              <form id="chunksForm" class="form-grid">
+                <div class="field-group">
+                  <label class="field-label" for="viewDistanceInput">Дальность видимости (view-distance)</label>
+                  <input id="viewDistanceInput" type="number" min="2" max="32" class="text-input mono" required>
+                  <span class="field-hint">Рекомендуется 8 чанков.</span>
+                </div>
+                <div class="field-group">
+                  <label class="field-label" for="simulationDistanceInput">Дальность симуляции (simulation-distance)</label>
+                  <input id="simulationDistanceInput" type="number" min="2" max="12" class="text-input mono" required>
+                  <span class="field-hint">Рекомендуется 6 чанков для 20+ игроков на 2 vCPU.</span>
+                </div>
+                <div>
+                  <button type="submit" id="saveChunksBtn" class="btn btn-primary">Сохранить настройки</button>
+                </div>
+              </form>
+            </section>
+
+            <section class="section-block" aria-labelledby="worldHeading">
+              <div class="section-head">
+                <div>
+                  <h2 id="worldHeading">Карта и готовый спавн</h2>
+                  <p>Готовый мир со спавном хранится в <code class="mono">/home/ubuntu/mc/world</code> и не перезаписывается панелью.</p>
+                </div>
+              </div>
+              <dl class="kv-grid" style="grid-template-columns: repeat(2, minmax(0, 1fr)); border-block-start: 0; padding-block-start: 0;">
+                <div class="kv-cell">
+                  <dt>Активный мир</dt>
+                  <dd id="worldNameDetail">—</dd>
+                </div>
+                <div class="kv-cell">
+                  <dt>Размер (с измерениями)</dt>
+                  <dd id="worldSizeDetail">—</dd>
+                </div>
+              </dl>
+              <p class="field-hint" style="margin-block-start: 0.875rem;">
+                Для предгенерации чанков Chunky вокруг вашего спавна включите «Режим обслуживания (2 ч)» во вкладке «Обзор», чтобы авто-усыпление не отключило EC2 во время работы.
+              </p>
+              <div id="seedMapLinkWrap" style="margin-block-start: 0.875rem;" hidden>
+                <a id="seedMapLink" class="btn btn-sm" href="#" target="_blank" rel="noopener noreferrer">Открыть внешнюю карту сида</a>
+              </div>
+            </section>
+          </div>
+
+          <section class="section-block" aria-labelledby="pluginsHeading">
+            <div class="section-head">
+              <div>
+                <h2 id="pluginsHeading">Плагины Paper (.jar)</h2>
+                <p>Файлы загружаются в очередь ожидания (<code class="mono">pending-plugins</code>) с проверкой ZIP-архива (до 100 МБ).</p>
+              </div>
+              <button type="button" id="applyPluginsBtn" class="btn btn-primary" disabled>Применить плагины</button>
+            </div>
+
+            <div class="split-grid">
+              <div class="form-grid">
+                <form id="pluginUploadForm" class="dropzone">
+                  <label class="field-label" for="pluginFileInput">Загрузить плагин .jar (например, Geyser-Spigot, floodgate, Chunky)</label>
+                  <input id="pluginFileInput" type="file" accept=".jar,application/java-archive" class="text-input" required>
+                  <span class="field-hint">Файл попадёт в ожидание и не затронет работающий сервер до применения.</span>
+                  <div>
+                    <button type="submit" id="uploadPluginBtn" class="btn">Загрузить в очередь</button>
+                  </div>
+                </form>
+
+                <div>
+                  <h3 style="font-size: 0.875rem; margin-block-end: 0.5rem;">В очереди ожидания</h3>
+                  <ul id="pendingPluginsList" class="plugin-list">
+                    <li class="field-hint">Очередь пуста.</li>
+                  </ul>
+                </div>
+              </div>
+
+              <div>
+                <h3 style="font-size: 0.875rem; margin-block-end: 0.5rem;">Установлено на сервере</h3>
+                <ul id="installedPluginsList" class="plugin-list">
+                  <li class="field-hint">Загрузка списка…</li>
+                </ul>
+              </div>
+            </div>
+          </section>
+        </div>
+      </div>
+
+      <!-- Tab 4: Logs -->
+      <div id="panel-logs" role="tabpanel" aria-labelledby="tab-logs" hidden>
+        <section class="section-block">
+          <div class="section-head">
+            <div>
+              <h2 id="logsHeading">Журнал сервера (latest.log)</h2>
+              <p>Последние 150 строк без ANSI-кодов, только чтение.</p>
+            </div>
+            <div class="toolbar-group">
+              <div class="segmented" role="group" aria-label="Уровень логов">
+                <button type="button" class="seg-btn" data-log-level="all" aria-pressed="true">Все строки</button>
+                <button type="button" class="seg-btn" data-log-level="warn" aria-pressed="false">WARN и ERROR</button>
+              </div>
+              <button type="button" id="refreshLogsBtn" class="btn btn-sm">Обновить</button>
+            </div>
+          </div>
+          <pre id="logOutput" class="log-viewer" aria-live="polite">Ожидание загрузки логов…</pre>
+        </section>
+      </div>
+
+      <footer class="footer-note">
+        <span>BlockPanel · AWS Free Tier (m7i-flex.large)</span>
+        <span id="lastUpdatedLabel" class="mono">Обновление каждые 10 сек</span>
+      </footer>
+    </main>
+  </div>
+
+  <!-- Native Modal: Schedule Stop -->
+  <dialog id="stopScheduleDialog" aria-labelledby="stopDialogTitle">
+    <div class="dialog-head">
+      <h1 id="stopDialogTitle">Запланировать остановку</h1>
+      <button type="button" class="btn btn-ghost btn-sm" id="closeStopDialogBtn" aria-label="Закрыть">×</button>
+    </div>
+    <form id="stopScheduleForm" class="form-grid">
+      <div class="field-group">
+        <label class="field-label" for="stopDelaySelect">Остановить через</label>
+        <select id="stopDelaySelect" class="select-input">
+          <option value="30">30 секунд</option>
+          <option value="60" selected>1 минуту</option>
+          <option value="300">5 минут</option>
+        </select>
+        <span class="field-hint">Игроки получат уведомления в чате, мир сохранится перед остановкой.</span>
+      </div>
+      <label class="check-label">
+        <input type="checkbox" id="stopSleepEc2Checkbox" checked>
+        <span>Усыпить AWS EC2 после остановки ($0.00/ч)</span>
+      </label>
+      <div class="dialog-actions">
+        <button type="button" class="btn" id="cancelStopDialogBtn">Отмена</button>
+        <button type="submit" class="btn btn-danger">Запланировать</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Native Modal: Add Player -->
+  <dialog id="addPlayerDialog" aria-labelledby="addPlayerDialogTitle">
+    <div class="dialog-head">
+      <h1 id="addPlayerDialogTitle">Добавить игрока</h1>
+      <button type="button" class="btn btn-ghost btn-sm" id="closeAddPlayerBtn" aria-label="Закрыть">×</button>
+    </div>
+    <form id="addPlayerForm" class="form-grid">
+      <div class="field-group">
+        <label class="field-label" for="newPlayerName">Ник игрока</label>
+        <input
+          id="newPlayerName"
+          type="text"
+          class="text-input mono"
+          placeholder="AlexCraft или .AlexPhone"
+          pattern="\.?[A-Za-z0-9_]{3,16}"
+          required
+          autofocus
+        >
+        <span class="field-hint">Для игроков с телефона (Bedrock через Floodgate) добавьте точку перед ником, например <code class="mono">.Steve</code>. Настройки применятся при первом входе.</span>
+      </div>
+      <div class="field-group">
+        <label class="field-label" for="newPlayerRole">Роль</label>
+        <select id="newPlayerRole" class="select-input">
+          <option value="Игрок">Игрок</option>
+          <option value="Модератор">Модератор</option>
+          <option value="Администратор">Администратор</option>
+        </select>
+      </div>
+      <div class="dialog-actions">
+        <button type="button" class="btn" id="cancelAddPlayerBtn">Отмена</button>
+        <button type="submit" class="btn btn-primary">Добавить</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Native Modal: Confirm -->
+  <dialog id="confirmDialog" aria-labelledby="confirmDialogTitle">
+    <div class="dialog-head">
+      <h1 id="confirmDialogTitle">Подтвердите действие</h1>
+    </div>
+    <p id="confirmDialogText" class="field-hint" style="font-size: 0.875rem; color: var(--text);"></p>
+    <div class="dialog-actions">
+      <button type="button" class="btn" id="confirmCancelBtn" autofocus>Отмена</button>
+      <button type="button" class="btn btn-danger" id="confirmAcceptBtn">Подтвердить</button>
+    </div>
+  </dialog>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <script type="module" src="app.js"></script>
+</body>
+</html>

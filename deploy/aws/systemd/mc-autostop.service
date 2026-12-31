@@ -1,0 +1,7 @@
+[Unit]
+Description=BlockPanel Auto-Stop Idle Check
+After=panel-agent.service
+
+[Service]
+Type=oneshot
+ExecStart=/opt/blockpanel/mc-autostop.sh

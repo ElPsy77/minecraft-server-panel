@@ -1,0 +1,5 @@
+panel:
+  bind: "127.0.0.1"
+  port: 8766
+  token: ""
+  expose-seed: false

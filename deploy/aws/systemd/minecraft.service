@@ -1,0 +1,27 @@
+[Unit]
+Description=Minecraft Paper 26.3 Server (Java + Bedrock Crossplay)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=ubuntu
+WorkingDirectory=/home/ubuntu/mc
+EnvironmentFile=/etc/blockpanel/minecraft.env
+ExecStart=/usr/bin/java -Xms5G -Xmx5G \
+  -XX:+UseG1GC -XX:+ParallelRefProcEnabled -XX:MaxGCPauseMillis=200 \
+  -XX:+UnlockExperimentalVMOptions -XX:+DisableExplicitGC -XX:+AlwaysPreTouch \
+  -XX:G1NewSizePercent=30 -XX:G1MaxNewSizePercent=40 -XX:G1HeapRegionSize=8M \
+  -XX:G1ReservePercent=20 -XX:G1HeapWastePercent=5 -XX:G1MixedGCCountTarget=4 \
+  -XX:InitiatingHeapOccupancyPercent=15 -XX:G1MixedGCLiveThresholdPercent=90 \
+  -XX:G1RSetUpdatingPauseTimePercent=5 -XX:SurvivorRatio=32 \
+  -XX:+PerfDisableSharedMem -XX:MaxTenuringThreshold=1 \
+  -jar /home/ubuntu/mc/paper.jar --nogui
+ExecStop=/bin/bash -c 'printf "header = \"Authorization: Bearer %s\"\n" "${BLOCKPANEL_API_TOKEN}" | /usr/bin/curl -fsS -m 5 -X POST --config - http://127.0.0.1:8766/api/stop >/dev/null 2>&1 || exit 0; for i in $(seq 1 80); do kill -0 "$MAINPID" 2>/dev/null || exit 0; sleep 1; done'
+TimeoutStopSec=95
+Restart=on-failure
+RestartSec=10
+SuccessExitStatus=0 143
+
+[Install]
+WantedBy=multi-user.target
