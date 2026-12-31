@@ -62,12 +62,13 @@ const state = {
   mcActive: process.env.PREVIEW_INITIAL_STATE !== 'stopped',
   scheduled: false,
   scheduledUntil: 0,
+  whitelistEnabled: true,
   viewDistance: 8,
   simulationDistance: 6,
   players: [
-    { name: 'Steve', id: '550e8400-e29b-41d4-a716-446655440000', online: true, bedrock: false, mode: 'Выживание', role: 'Администратор', keepInventory: true, seen: 'Сейчас' },
-    { name: '.AlexPhone', id: '00000000-0000-0000-0009-01f012345678', online: true, bedrock: true, mode: 'Выживание', role: 'Игрок', keepInventory: false, seen: 'Сейчас' },
-    { name: 'Kira_MC', id: '660e8400-e29b-41d4-a716-446655440011', online: false, bedrock: false, mode: 'Творческий', role: 'Модератор', keepInventory: true, seen: '2 ч назад' },
+    { name: 'Steve', id: '550e8400-e29b-41d4-a716-446655440000', online: true, bedrock: false, whitelisted: true, mode: 'Выживание', role: 'Администратор', keepInventory: true, seen: 'Сейчас' },
+    { name: '.AlexPhone', id: '00000000-0000-0000-0009-01f012345678', online: true, bedrock: true, whitelisted: false, mode: 'Выживание', role: 'Игрок', keepInventory: false, seen: 'Сейчас' },
+    { name: 'Kira_MC', id: '660e8400-e29b-41d4-a716-446655440011', online: false, bedrock: false, whitelisted: true, mode: 'Творческий', role: 'Модератор', keepInventory: true, seen: '2 ч назад' },
   ],
 };
 
@@ -103,13 +104,26 @@ const pluginSrv = http.createServer(async (req, res) => {
       world: 'world',
       geyser: true,
       floodgate: true,
+      whitelistEnabled: state.whitelistEnabled,
       viewDistance: state.viewDistance,
       simulationDistance: state.simulationDistance,
       seed: null,
     });
   }
   if (req.method === 'GET' && req.url === '/api/players') {
-    return send(200, { players: state.players, online: state.players.filter((p) => p.online).length, maxPlayers: 20 });
+    return send(200, {
+      players: state.players,
+      online: state.players.filter((p) => p.online).length,
+      maxPlayers: 20,
+      whitelistEnabled: state.whitelistEnabled,
+    });
+  }
+  if (req.method === 'GET' && req.url === '/api/whitelist') {
+    return send(200, {
+      ok: true,
+      enabled: state.whitelistEnabled,
+      count: state.players.filter((p) => p.whitelisted).length,
+    });
   }
   if (req.method === 'GET' && req.url === '/api/stop/schedule') {
     const rem = state.scheduled ? Math.max(0, Math.ceil((state.scheduledUntil - Date.now()) / 1000)) : 0;
@@ -130,13 +144,37 @@ const pluginSrv = http.createServer(async (req, res) => {
         id: `pending-${String(body.name).toLowerCase()}`,
         online: false,
         bedrock: String(body.name).startsWith('.'),
+        whitelisted: Boolean(body.whitelist),
         mode: 'Выживание',
         role: body.role || 'Игрок',
         keepInventory: false,
         seen: 'Ожидает входа',
       });
+    } else if (body.whitelist) {
+      exists.whitelisted = true;
     }
-    return send(200, { ok: true });
+    return send(200, { ok: true, whitelisted: Boolean(body.whitelist) });
+  }
+  if (req.method === 'POST' && req.url === '/api/whitelist/toggle') {
+    state.whitelistEnabled = Boolean(body.enabled);
+    let kicked = 0;
+    if (state.whitelistEnabled) {
+      for (const p of state.players) {
+        if (p.online && !p.whitelisted && p.role !== 'Администратор') {
+          p.online = false;
+          p.seen = 'Только что';
+          kicked += 1;
+        }
+      }
+    }
+    return send(200, { ok: true, enabled: state.whitelistEnabled, kicked, pendingRestart: false });
+  }
+  if (req.method === 'POST' && req.url === '/api/whitelist/player') {
+    const p = state.players.find((x) => x.id === body.uuid || x.name === body.name);
+    if (p) {
+      p.whitelisted = Boolean(body.whitelisted);
+    }
+    return send(200, { ok: true, whitelisted: Boolean(body.whitelisted), async: false });
   }
   if (req.method === 'POST' && req.url === '/api/mode') {
     const p = state.players.find((x) => x.name === body.name);

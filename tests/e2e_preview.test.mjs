@@ -100,13 +100,24 @@ test('full E2E preview lifecycle: assets, auth, overview, sleep/wake, Bedrock pl
   assert.equal(ov.data.agent.paper.geyser, true);
   assert.equal(ov.data.agent.paper.floodgate, true);
 
-  // Add a Bedrock player (.PhoneFriend)
-  const addRes = await api('/api/add', 'POST', { name: '.PhoneFriend', role: 'Игрок' });
+  // Add a Bedrock player (.PhoneFriend) and verify whitelist toggle + per-player add
+  const addRes = await api('/api/add', 'POST', { name: '.PhoneFriend', role: 'Игрок', whitelist: false });
   assert.equal(addRes.status, 200);
   const players = await api('/api/players');
   assert.equal(players.status, 200);
   const bedrockPlayer = players.data.players.find((p) => p.name === '.PhoneFriend');
-  assert.ok(bedrockPlayer && bedrockPlayer.bedrock === true);
+  assert.ok(bedrockPlayer && bedrockPlayer.bedrock === true && bedrockPlayer.whitelisted === false);
+
+  const wlAddRes = await api('/api/whitelist/player', 'POST', { name: '.PhoneFriend', uuid: bedrockPlayer.id, whitelisted: true });
+  assert.equal(wlAddRes.status, 200);
+  assert.equal(wlAddRes.data.whitelisted, true);
+
+  const wlToggleOff = await api('/api/whitelist/toggle', 'POST', { enabled: false });
+  assert.equal(wlToggleOff.status, 200);
+  assert.equal(wlToggleOff.data.enabled, false);
+  const wlToggleOn = await api('/api/whitelist/toggle', 'POST', { enabled: true });
+  assert.equal(wlToggleOn.status, 200);
+  assert.equal(wlToggleOn.data.enabled, true);
 
   // Update chunks
   const chunkRes = await api('/api/settings/chunks', 'POST', { viewDistance: 9, simulationDistance: 5 });

@@ -33,7 +33,7 @@ FIELD_FILENAME_RE = re.compile(r'\bfilename="([^"]*)"', re.IGNORECASE)
 MAX_JSON_BYTES = 16384
 MAX_LOG_READ_BYTES = 65536
 MAX_MAINTENANCE_MINUTES = 120
-PROXY_POST_PATHS = {"/api/add", "/api/role", "/api/mode", "/api/keep-inventory"}
+PROXY_POST_PATHS = {"/api/add", "/api/role", "/api/mode", "/api/keep-inventory", "/api/whitelist/player"}
 
 
 @dataclasses.dataclass
@@ -328,6 +328,11 @@ class AgentController:
             "simulationDistance": _int_val(server, panel, "simulation-distance", 6),
         }
 
+    def read_whitelist_fallback(self) -> dict:
+        server = _read_props(self.cfg.mc_root / "server.properties")
+        enabled = server.get("white-list", "false").strip().lower() == "true"
+        return {"ok": True, "enabled": enabled}
+
     def maintenance_state(self) -> tuple[bool, float, int]:
         now = time.time()
         with self.lock:
@@ -342,6 +347,7 @@ class AgentController:
         paper = None
         scheduled = {"scheduled": False, "remainingSeconds": 0, "sleepEc2": False}
         chunks = self.read_chunks_fallback()
+        whitelist_enabled = self.read_whitelist_fallback()["enabled"]
 
         if mc_active:
             try:
@@ -353,6 +359,8 @@ class AgentController:
                         "viewDistance": metrics.get("viewDistance", chunks["viewDistance"]),
                         "simulationDistance": metrics.get("simulationDistance", chunks["simulationDistance"]),
                     }
+                    if "whitelistEnabled" in metrics:
+                        whitelist_enabled = bool(metrics.get("whitelistEnabled"))
             except Exception:
                 plugin_ready = False
 
@@ -386,6 +394,7 @@ class AgentController:
             "maintenanceActive": maint_active,
             "maintenanceUntil": maint_until,
             "maintenanceRemainingSeconds": maint_left,
+            "whitelistEnabled": whitelist_enabled,
             "system": self.system_vitals(),
             "world": self.world_info(),
             "chunks": chunks,
@@ -882,6 +891,15 @@ def create_server(config: AgentConfig) -> tuple[ThreadingHTTPServer, AgentContro
                     except Exception:
                         pass
                 return self._send_json(200, controller.read_chunks_fallback())
+            if path == "/api/whitelist":
+                if controller.is_mc_active():
+                    try:
+                        code, data = controller.call_plugin("GET", "/api/whitelist", timeout=2.5)
+                        if code == 200:
+                            return self._send_json(200, data)
+                    except Exception:
+                        pass
+                return self._send_json(200, controller.read_whitelist_fallback())
             if path == "/api/stop/schedule":
                 if controller.is_mc_active():
                     try:
@@ -1009,6 +1027,35 @@ def create_server(config: AgentConfig) -> tuple[ThreadingHTTPServer, AgentContro
                     "ok": True,
                     "viewDistance": view,
                     "simulationDistance": sim,
+                    "pendingRestart": controller.is_mc_active(),
+                })
+
+            if path == "/api/whitelist/toggle":
+                raw_enabled = data.get("enabled")
+                if not isinstance(raw_enabled, bool):
+                    return self._send_json(400, {"error": "Укажите boolean-поле enabled"})
+                if controller.is_mc_active():
+                    try:
+                        code, resp = controller.call_plugin(
+                            "POST",
+                            "/api/whitelist/toggle",
+                            json.dumps({"enabled": raw_enabled}).encode("utf-8"),
+                            timeout=5.0,
+                        )
+                        if code == 200:
+                            return self._send_json(200, resp)
+                    except Exception:
+                        pass
+                val = "true" if raw_enabled else "false"
+                _write_props_atomic(
+                    config.mc_root / "server.properties",
+                    {"white-list": val, "enforce-whitelist": val},
+                    "Minecraft server properties",
+                )
+                return self._send_json(200, {
+                    "ok": True,
+                    "enabled": raw_enabled,
+                    "kicked": 0,
                     "pendingRestart": controller.is_mc_active(),
                 })
 

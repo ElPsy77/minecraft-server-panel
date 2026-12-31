@@ -518,6 +518,13 @@ p, li {
   margin-block-start: 0.25rem;
 }
 
+.badge-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+}
+
 /* Alert banners */
 .banner {
   display: flex;
@@ -798,6 +805,103 @@ p, li {
   font-variant-numeric: tabular-nums;
 }
 
+/* Whitelist bar & toggle switch */
+.whitelist-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem 1.25rem;
+  padding: 0.85rem 1rem;
+  margin-block-end: 1rem;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+
+.whitelist-copy {
+  display: grid;
+  gap: 0.3rem;
+  min-inline-size: 0;
+  flex: 1 1 280px;
+}
+
+.whitelist-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.whitelist-title-row strong {
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.switch-control {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.6rem;
+  cursor: pointer;
+  user-select: none;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  color: var(--text);
+  white-space: nowrap;
+}
+
+.switch-control input[type="checkbox"] {
+  position: absolute;
+  opacity: 0;
+  inline-size: 1px;
+  block-size: 1px;
+  margin: 0;
+}
+
+.switch-track {
+  position: relative;
+  inline-size: 40px;
+  block-size: 22px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  border: 1px solid var(--border-strong);
+  flex: none;
+  transition: background-color 140ms ease, border-color 140ms ease;
+}
+
+.switch-track::after {
+  content: "";
+  position: absolute;
+  inset-block-start: 2px;
+  inset-inline-start: 2px;
+  inline-size: 16px;
+  block-size: 16px;
+  border-radius: 50%;
+  background: var(--muted);
+  transition: transform 140ms ease, background-color 140ms ease;
+}
+
+.switch-control input[type="checkbox"]:checked + .switch-track {
+  background: var(--ok-bg);
+  border-color: var(--ok);
+}
+
+.switch-control input[type="checkbox"]:checked + .switch-track::after {
+  transform: translateX(18px);
+  background: hsl(148 58% 68%);
+}
+
+.switch-control input[type="checkbox"]:focus-visible + .switch-track {
+  outline: 2px solid var(--bedrock);
+  outline-offset: 2px;
+}
+
+.switch-control:has(input:disabled) {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
 /* Players toolbar & responsive table */
 .toolbar {
   display: flex;
@@ -817,10 +921,16 @@ p, li {
 
 .segmented {
   display: inline-flex;
+  max-inline-size: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
-  overflow: hidden;
   background: var(--bg);
+}
+
+.segmented::-webkit-scrollbar {
+  display: none;
 }
 
 .seg-btn {
@@ -861,6 +971,7 @@ p, li {
   border-spacing: 0;
   inline-size: 100%;
   --label-status: "Статус";
+  --label-whitelist: "Белый список";
   --label-mode: "Режим игры";
   --label-keep: "Сохранять вещи";
   --label-role: "Роль";
@@ -903,6 +1014,13 @@ p, li {
 }
 
 .player-name-cell {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.whitelist-cell {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -977,10 +1095,11 @@ p, li {
   }
 
   .players-table tbody td:nth-child(2)::before { content: var(--label-status); color: var(--muted); font-size: 0.75rem; }
-  .players-table tbody td:nth-child(3)::before { content: var(--label-mode); color: var(--muted); font-size: 0.75rem; }
-  .players-table tbody td:nth-child(4)::before { content: var(--label-keep); color: var(--muted); font-size: 0.75rem; }
-  .players-table tbody td:nth-child(5)::before { content: var(--label-role); color: var(--muted); font-size: 0.75rem; }
-  .players-table tbody td:nth-child(6)::before { content: var(--label-seen); color: var(--muted); font-size: 0.75rem; }
+  .players-table tbody td:nth-child(3)::before { content: var(--label-whitelist); color: var(--muted); font-size: 0.75rem; }
+  .players-table tbody td:nth-child(4)::before { content: var(--label-mode); color: var(--muted); font-size: 0.75rem; }
+  .players-table tbody td:nth-child(5)::before { content: var(--label-keep); color: var(--muted); font-size: 0.75rem; }
+  .players-table tbody td:nth-child(6)::before { content: var(--label-role); color: var(--muted); font-size: 0.75rem; }
+  .players-table tbody td:nth-child(7)::before { content: var(--label-seen); color: var(--muted); font-size: 0.75rem; }
 }
 
 /* Server & plugins tab */

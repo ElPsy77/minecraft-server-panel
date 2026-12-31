@@ -186,7 +186,10 @@
                 <h2 id="connHeading">Подключение игроков (ПК + Телефон)</h2>
                 <p>Один мир для Java Edition и Bedrock Edition через Geyser + Floodgate.</p>
               </div>
-              <span id="crossplayBadge" class="status-badge" data-plain="true">Ожидание запуска</span>
+              <div class="badge-group">
+                <span id="overviewWhitelistBadge" class="status-badge" data-plain="true" hidden>Вход по списку</span>
+                <span id="crossplayBadge" class="status-badge" data-plain="true">Ожидание запуска</span>
+              </div>
             </div>
             <div class="connection-grid">
               <div class="conn-item">
@@ -292,10 +295,26 @@
             <button type="button" id="openAddPlayerBtn" class="btn btn-primary">Добавить игрока</button>
           </div>
 
+          <div class="whitelist-bar">
+            <div class="whitelist-copy">
+              <div class="whitelist-title-row">
+                <strong>Вход по белому списку (Whitelist)</strong>
+                <span id="whitelistStatusBadge" class="status-badge" data-tone="muted">Проверка…</span>
+              </div>
+              <p id="whitelistHint" class="field-hint">Когда включён, играть могут только игроки со статусом «В списке» (и администраторы). Недобавленные игроки помечены как «Не в списке».</p>
+            </div>
+            <label class="switch-control" for="whitelistToggleInput">
+              <input id="whitelistToggleInput" type="checkbox" role="switch">
+              <span class="switch-track" aria-hidden="true"></span>
+              <span id="whitelistToggleLabel">Вход по списку</span>
+            </label>
+          </div>
+
           <div class="toolbar">
             <div class="segmented" role="group" aria-label="Фильтр игроков">
               <button type="button" class="seg-btn" data-filter="all" aria-pressed="true">Все (<span id="filterAllCount">0</span>)</button>
               <button type="button" class="seg-btn" data-filter="online" aria-pressed="false">В сети (<span id="filterOnlineCount">0</span>)</button>
+              <button type="button" class="seg-btn" data-filter="not_whitelisted" aria-pressed="false">Не в списке (<span id="filterNotWhitelistedCount">0</span>)</button>
               <button type="button" class="seg-btn" data-filter="offline" aria-pressed="false">Не в сети (<span id="filterOfflineCount">0</span>)</button>
             </div>
             <input id="playerSearch" type="search" class="text-input search-input" placeholder="Поиск по нику… (Ctrl+K)" aria-label="Поиск игрока">
@@ -307,6 +326,7 @@
                 <tr>
                   <th scope="col">Игрок</th>
                   <th scope="col">Статус</th>
+                  <th scope="col">Белый список</th>
                   <th scope="col">Режим игры</th>
                   <th scope="col">Сохранять вещи</th>
                   <th scope="col">Роль</th>
@@ -519,6 +539,10 @@
           <option value="Администратор">Администратор</option>
         </select>
       </div>
+      <label class="check-label">
+        <input type="checkbox" id="newPlayerWhitelist" checked>
+        <span>Сразу добавить в белый список</span>
+      </label>
       <div class="dialog-actions">
         <button type="button" class="btn" id="cancelAddPlayerBtn">Отмена</button>
         <button type="submit" class="btn btn-primary">Добавить</button>

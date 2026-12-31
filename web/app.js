@@ -4,6 +4,7 @@ const state = {
   overview: null,
   guestStatus: null,
   players: [],
+  whitelistEnabled: null,
   playerFilter: 'all',
   cmdRole: 'all',
   logLevel: 'all',
@@ -59,6 +60,7 @@ function showAuthGate(errorText = '') {
   state.authenticated = false;
   state.overview = null;
   state.players = [];
+  state.whitelistEnabled = null;
   state.stopCountdownAt = 0;
   state.chunksDirtyLoaded = false;
   clearInterval(state.pollTimer);
@@ -204,6 +206,54 @@ function updateScheduledStopBanner() {
     : `Paper сохранит мир и остановится (EC2 останется включён) через ${formatDuration(left)}.`;
 }
 
+function renderWhitelistControl() {
+  const badge = el('whitelistStatusBadge');
+  const hint = el('whitelistHint');
+  const input = el('whitelistToggleInput');
+  const label = el('whitelistToggleLabel');
+  const overviewBadge = el('overviewWhitelistBadge');
+  const agentReachable = Boolean(state.overview?.agent);
+  const phase = state.overview?.bootPhase || 'unknown';
+  const enabled = state.whitelistEnabled;
+
+  if (!agentReachable) {
+    badge.textContent = phase === 'sleeping' ? 'Сервер спит' : 'Нет связи';
+    badge.dataset.tone = 'muted';
+    input.checked = false;
+    input.disabled = true;
+    label.textContent = 'Недоступно';
+    hint.textContent = phase === 'sleeping'
+      ? 'Разбудите сервер, чтобы включать или выключать вход по белому списку.'
+      : 'Ожидание подключения к агенту сервера…';
+    overviewBadge.hidden = true;
+    return;
+  }
+
+  if (typeof enabled !== 'boolean') {
+    badge.textContent = 'Нужно обновление EC2';
+    badge.dataset.tone = 'warn';
+    input.checked = false;
+    input.disabled = true;
+    label.textContent = 'Обновите плагин';
+    hint.textContent = 'Обновите BlockPanel 2.1.0 и panel_agent.py на сервере AWS EC2, чтобы управлять входом по списку из панели.';
+    overviewBadge.hidden = true;
+    return;
+  }
+
+  input.checked = enabled;
+  input.disabled = false;
+  label.textContent = enabled ? 'Включён' : 'Выключен';
+  badge.textContent = enabled ? 'Вход по списку: ВКЛ' : 'Свободный вход';
+  badge.dataset.tone = enabled ? 'ok' : 'warn';
+  hint.textContent = enabled
+    ? 'Играть могут только игроки со статусом «В списке» (и администраторы). Игроков «Не в списке» можно добавить одной кнопкой ниже.'
+    : 'Вход открыт для всех. Все, кто зашёл без добавления, помечены как «Не в списке» — добавьте нужных перед включением.';
+
+  overviewBadge.hidden = false;
+  overviewBadge.textContent = enabled ? 'Вход по списку: ВКЛ' : 'Вход по списку: ВЫКЛ';
+  overviewBadge.dataset.tone = enabled ? 'ok' : 'warn';
+}
+
 function renderOverview(ov) {
   state.overview = ov;
   const phase = ov.bootPhase || 'unknown';
@@ -211,6 +261,14 @@ function renderOverview(ov) {
   const host = ov.publicHost || 'server.duckdns.org';
   const javaPort = ov.javaPort || 25565;
   const bedrockPort = ov.bedrockPort || 19132;
+
+  const wl = typeof agent?.paper?.whitelistEnabled === 'boolean'
+    ? agent.paper.whitelistEnabled
+    : typeof agent?.whitelistEnabled === 'boolean'
+      ? agent.whitelistEnabled
+      : null;
+  state.whitelistEnabled = wl;
+  renderWhitelistControl();
 
   // Header status badge
   const badge = el('headerStatusBadge');
@@ -433,6 +491,10 @@ async function loadPlayers(silent = false) {
   try {
     const data = await api('/players');
     state.players = data.players || [];
+    if (typeof data.whitelistEnabled === 'boolean') {
+      state.whitelistEnabled = data.whitelistEnabled;
+      renderWhitelistControl();
+    }
     el('tabPlayersCount').textContent = `${data.online ?? 0}`;
     if (!(silent && el('playersBody').matches(':focus-within'))) {
       renderPlayers();
@@ -446,13 +508,16 @@ function renderPlayers() {
   const q = el('playerSearch').value.trim().toLowerCase();
   const onlineCount = state.players.filter((p) => p.online).length;
   const offlineCount = state.players.length - onlineCount;
+  const notWhitelistedCount = state.players.filter((p) => p.whitelisted === false).length;
   el('filterAllCount').textContent = String(state.players.length);
   el('filterOnlineCount').textContent = String(onlineCount);
+  el('filterNotWhitelistedCount').textContent = String(notWhitelistedCount);
   el('filterOfflineCount').textContent = String(offlineCount);
 
   const filtered = state.players.filter((p) => {
     if (state.playerFilter === 'online' && !p.online) return false;
     if (state.playerFilter === 'offline' && p.online) return false;
+    if (state.playerFilter === 'not_whitelisted' && p.whitelisted !== false) return false;
     if (q && !String(p.name || '').toLowerCase().includes(q)) return false;
     return true;
   });
@@ -464,6 +529,24 @@ function renderPlayers() {
       ? '<span class="status-badge" data-tone="bedrock" data-plain="true">Bedrock</span>'
       : '<span class="status-badge" data-plain="true">Java</span>';
     const shortId = String(p.id || '').startsWith('pending-') ? 'ожидает входа' : String(p.id || '').slice(0, 8);
+    let whitelistCell;
+    if (p.whitelisted === true) {
+      whitelistCell = `
+        <div class="whitelist-cell">
+          <span class="status-badge" data-tone="ok" data-plain="true">В списке</span>
+          <button type="button" class="btn btn-ghost btn-sm" data-wl-action="remove" data-name="${escapeHtml(p.name)}" data-id="${escapeHtml(p.id)}">Убрать</button>
+        </div>
+      `;
+    } else if (p.whitelisted === false) {
+      whitelistCell = `
+        <div class="whitelist-cell">
+          <span class="status-badge" data-tone="warn" data-plain="true">Не в списке</span>
+          <button type="button" class="btn btn-primary btn-sm" data-wl-action="add" data-name="${escapeHtml(p.name)}" data-id="${escapeHtml(p.id)}">В список</button>
+        </div>
+      `;
+    } else {
+      whitelistCell = '<span class="field-hint">Обновите плагин</span>';
+    }
     return `
       <tr>
         <th scope="row">
@@ -475,6 +558,9 @@ function renderPlayers() {
         </th>
         <td>
           <span class="status-badge" data-tone="${p.online ? 'ok' : 'muted'}">${p.online ? 'В сети' : 'Оффлайн'}</span>
+        </td>
+        <td>
+          ${whitelistCell}
         </td>
         <td>
           <select class="select-input" data-kind="mode" data-name="${escapeHtml(p.name)}" data-id="${escapeHtml(p.id)}" aria-label="Режим игры для ${escapeHtml(p.name)}">
@@ -621,7 +707,7 @@ const COMMANDS_CATALOG = [
         cmd: '/whitelist on | off',
         copy: '/whitelist on',
         desc: 'Включает или выключает проверку белого списка на сервере.',
-        note: 'При online-mode=false лучше держать whitelist включённым.',
+        note: 'При online-mode=false лучше держать whitelist включённым. Переключатель и кнопки «В список» доступны также во вкладке «Игроки».',
       },
     ],
   },
@@ -1077,6 +1163,53 @@ function bindEvents() {
     }
   });
 
+  // Players tab: whitelist toggle switch
+  el('whitelistToggleInput').addEventListener('change', async (e) => {
+    const input = e.target;
+    const next = input.checked;
+    if (next) {
+      const willKick = state.players.filter(
+        (p) => p.online && p.whitelisted === false && p.role !== 'Администратор'
+      );
+      if (willKick.length > 0) {
+        const names = willKick.map((p) => p.name).join(', ');
+        const ok = await confirmAction({
+          title: 'Включить вход по белому списку?',
+          text: `Сейчас в сети игроки не из списка (${names}). При включении они будут отключены с сервера.`,
+          acceptLabel: 'Включить и кикнуть',
+          danger: true,
+        });
+        if (!ok) {
+          input.checked = false;
+          return;
+        }
+      }
+    }
+    input.disabled = true;
+    try {
+      const res = await api('/whitelist/toggle', { body: { enabled: next } });
+      state.whitelistEnabled = Boolean(res.enabled);
+      renderWhitelistControl();
+      if (res.pendingRestart) {
+        notify(`Вход по списку ${res.enabled ? 'включён' : 'выключен'} в server.properties (применится при запуске Paper).`);
+      } else if (res.enabled && res.kicked > 0) {
+        notify(`Вход по списку включён. Отключено игроков не из списка: ${res.kicked}.`);
+      } else {
+        notify(res.enabled ? 'Вход по белому списку включён.' : 'Вход по белому списку выключен (свободный вход).');
+      }
+      await refreshOverview(true);
+    } catch (err) {
+      input.checked = !next;
+      if (err.status === 404) {
+        notify('Обновите BlockPanel 2.1.0 и panel_agent.py на сервере AWS EC2.');
+      } else {
+        notify(err.message);
+      }
+    } finally {
+      renderWhitelistControl();
+    }
+  });
+
   // Players tab
   document.querySelectorAll('[data-filter]').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -1096,6 +1229,52 @@ function bindEvents() {
       e.preventDefault();
       selectTab('players');
       el('playerSearch').focus();
+    }
+  });
+
+  el('playersBody').addEventListener('click', async (e) => {
+    const btn = e.target.closest('[data-wl-action]');
+    if (!btn) return;
+    const adding = btn.dataset.wlAction === 'add';
+    const name = btn.dataset.name;
+    const uuid = btn.dataset.id;
+    const player = state.players.find((p) => p.id === uuid || p.name === name);
+
+    if (!adding && state.whitelistEnabled === true && player?.online && player.role !== 'Администратор') {
+      const ok = await confirmAction({
+        title: 'Убрать игрока из белого списка?',
+        text: `${name} сейчас играет на сервере. При удалении из белого списка он будет отключён.`,
+        acceptLabel: 'Убрать и кикнуть',
+        danger: true,
+      });
+      if (!ok) return;
+    }
+
+    btn.disabled = true;
+    try {
+      const res = await api('/whitelist/player', {
+        body: { name, uuid, whitelisted: adding },
+      });
+      if (res.async) {
+        notify(adding
+          ? `Запрос Floodgate отправлен: ${name} добавляется в белый список (поиск Xbox XUID)…`
+          : `Запрос Floodgate отправлен: ${name} удаляется из белого списка…`);
+        setTimeout(() => loadPlayers(true), 2500);
+      } else if (adding) {
+        notify(`${name} добавлен в белый список.`);
+      } else if (res.kicked) {
+        notify(`${name} убран из белого списка и отключён с сервера.`);
+      } else {
+        notify(`${name} убран из белого списка.`);
+      }
+      await loadPlayers();
+    } catch (err) {
+      if (err.status === 404) {
+        notify('Обновите BlockPanel 2.1.0 и panel_agent.py на сервере AWS EC2.');
+      } else {
+        notify(err.message);
+      }
+      btn.disabled = false;
     }
   });
 
@@ -1139,6 +1318,7 @@ function bindEvents() {
   // Add player modal
   el('openAddPlayerBtn').addEventListener('click', () => {
     el('addPlayerForm').reset();
+    el('newPlayerWhitelist').checked = true;
     el('addPlayerDialog').showModal();
   });
   el('closeAddPlayerBtn').addEventListener('click', () => el('addPlayerDialog').close());
@@ -1148,10 +1328,18 @@ function bindEvents() {
     e.preventDefault();
     const name = el('newPlayerName').value.trim();
     const role = el('newPlayerRole').value;
+    const whitelist = el('newPlayerWhitelist').checked;
     try {
-      await api('/add', { body: { name, role } });
+      const res = await api('/add', { body: { name, role, whitelist } });
       el('addPlayerDialog').close();
-      notify(`Игрок ${name} добавлен.`);
+      if (whitelist && res.async) {
+        notify(`Игрок ${name} добавлен; Floodgate добавляет его в белый список по Xbox XUID…`);
+        setTimeout(() => loadPlayers(true), 2500);
+      } else if (whitelist && res.whitelisted) {
+        notify(`Игрок ${name} добавлен и внесён в белый список.`);
+      } else {
+        notify(`Игрок ${name} добавлен.`);
+      }
       await loadPlayers();
     } catch (err) {
       notify(err.message);

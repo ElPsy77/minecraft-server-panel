@@ -199,15 +199,37 @@ public final class PanelProtocol {
         return m.find() && Boolean.parseBoolean(m.group(1));
     }
 
-    public static void updateServerPropertiesChunks(Path serverPropertiesPath, int viewDistance, int simulationDistance) throws IOException {
+    public static boolean hasBoolField(String body, String key) {
+        if (body == null || key == null) {
+            return false;
+        }
+        Matcher m = Pattern.compile("\"" + Pattern.quote(key) + "\"\\s*:\\s*(true|false)(?=[\\s,}\\]])", Pattern.CASE_INSENSITIVE).matcher(body);
+        return m.find();
+    }
+
+    public static String whitelistCommand(String name, boolean add, boolean floodgateEnabled) {
+        if (!isValidPlayerName(name)) {
+            return null;
+        }
+        if (name.startsWith(".")) {
+            if (!floodgateEnabled) {
+                return null;
+            }
+            return (add ? "fwhitelist add " : "fwhitelist remove ") + name.substring(1);
+        }
+        return (add ? "whitelist add " : "whitelist remove ") + name;
+    }
+
+    public static void updateServerProperties(Path serverPropertiesPath, java.util.Map<String, String> updates) throws IOException {
         Properties props = new Properties();
         if (Files.isRegularFile(serverPropertiesPath)) {
             try (InputStream in = Files.newInputStream(serverPropertiesPath)) {
                 props.load(in);
             }
         }
-        props.setProperty("view-distance", Integer.toString(viewDistance));
-        props.setProperty("simulation-distance", Integer.toString(simulationDistance));
+        for (var entry : updates.entrySet()) {
+            props.setProperty(entry.getKey(), entry.getValue());
+        }
         Path temp = serverPropertiesPath.resolveSibling(serverPropertiesPath.getFileName().toString() + ".panel-tmp");
         try (OutputStream out = Files.newOutputStream(temp)) {
             props.store(out, "Minecraft server properties");
@@ -218,4 +240,20 @@ public final class PanelProtocol {
             Files.move(temp, serverPropertiesPath, StandardCopyOption.REPLACE_EXISTING);
         }
     }
+
+    public static void updateServerPropertiesChunks(Path serverPropertiesPath, int viewDistance, int simulationDistance) throws IOException {
+        updateServerProperties(serverPropertiesPath, java.util.Map.of(
+                "view-distance", Integer.toString(viewDistance),
+                "simulation-distance", Integer.toString(simulationDistance)
+        ));
+    }
+
+    public static void updateServerPropertiesWhitelist(Path serverPropertiesPath, boolean enabled) throws IOException {
+        String val = Boolean.toString(enabled);
+        updateServerProperties(serverPropertiesPath, java.util.Map.of(
+                "white-list", val,
+                "enforce-whitelist", val
+        ));
+    }
 }
+

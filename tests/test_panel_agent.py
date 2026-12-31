@@ -46,9 +46,10 @@ class MockPluginState:
         self.scheduled = False
         self.remaining = 0
         self.stop_called = False
+        self.whitelist_enabled = False
         self.players = [
-            {"name": "Steve", "id": "550e8400-e29b-41d4-a716-446655440000", "online": True, "bedrock": False, "mode": "Выживание", "role": "Администратор", "keepInventory": True, "seen": "Сейчас"},
-            {"name": ".PhoneAlex", "id": "00000000-0000-0000-0009-01f012345678", "online": True, "bedrock": True, "mode": "Выживание", "role": "Игрок", "keepInventory": False, "seen": "Сейчас"},
+            {"name": "Steve", "id": "550e8400-e29b-41d4-a716-446655440000", "online": True, "bedrock": False, "whitelisted": True, "mode": "Выживание", "role": "Администратор", "keepInventory": True, "seen": "Сейчас"},
+            {"name": ".PhoneAlex", "id": "00000000-0000-0000-0009-01f012345678", "online": True, "bedrock": True, "whitelisted": False, "mode": "Выживание", "role": "Игрок", "keepInventory": False, "seen": "Сейчас"},
         ]
         self.online = 2
         self.view_distance = 8
@@ -86,12 +87,15 @@ def start_mock_plugin(state, token="plugin-tok"):
                     "world": "world",
                     "geyser": True,
                     "floodgate": True,
+                    "whitelistEnabled": state.whitelist_enabled,
                     "viewDistance": state.view_distance,
                     "simulationDistance": state.simulation_distance,
                     "seed": None,
                 })
             if self.path == "/api/players":
-                return self._json(200, {"players": state.players, "online": state.online, "maxPlayers": 20})
+                return self._json(200, {"players": state.players, "online": state.online, "maxPlayers": 20, "whitelistEnabled": state.whitelist_enabled})
+            if self.path == "/api/whitelist":
+                return self._json(200, {"ok": True, "enabled": state.whitelist_enabled, "count": sum(1 for p in state.players if p.get("whitelisted"))})
             if self.path == "/api/stop/schedule":
                 return self._json(200, {"ok": True, "scheduled": state.scheduled, "remainingSeconds": state.remaining})
             if self.path == "/api/settings/chunks":
@@ -121,6 +125,14 @@ def start_mock_plugin(state, token="plugin-tok"):
                 state.view_distance = body["viewDistance"]
                 state.simulation_distance = body["simulationDistance"]
                 return self._json(200, {"ok": True, "viewDistance": state.view_distance, "simulationDistance": state.simulation_distance, "pendingRestart": False})
+            if self.path == "/api/whitelist/toggle":
+                state.whitelist_enabled = bool(body["enabled"])
+                return self._json(200, {"ok": True, "enabled": state.whitelist_enabled, "kicked": 0, "pendingRestart": False})
+            if self.path == "/api/whitelist/player":
+                for p in state.players:
+                    if p["name"] == body.get("name"):
+                        p["whitelisted"] = bool(body.get("whitelisted"))
+                return self._json(200, {"ok": True, "whitelisted": bool(body.get("whitelisted"))})
             return self._json(404, {"error": "not found"})
 
     srv = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
@@ -388,6 +400,32 @@ class TestPanelAgent(unittest.TestCase):
             self.assertEqual(code, 500, f"Expected 500 when restart fails, got {code}: {data}")
         finally:
             self.config.service_action = orig_action
+
+    def test_whitelist_toggle_live_and_offline_and_player_proxy(self):
+        code_bad, _ = self._req("POST", "/api/whitelist/toggle", data={"enabled": "yes"})
+        self.assertEqual(code_bad, 400)
+
+        code_on, body_on = self._req("POST", "/api/whitelist/toggle", data={"enabled": True})
+        self.assertEqual(code_on, 200)
+        self.assertTrue(body_on["enabled"])
+
+        code_get, body_get = self._req("GET", "/api/whitelist")
+        self.assertEqual(code_get, 200)
+        self.assertTrue(body_get["enabled"])
+
+        code_pl, body_pl = self._req("POST", "/api/whitelist/player", data={"name": ".PhoneAlex", "whitelisted": True})
+        self.assertEqual(code_pl, 200)
+        self.assertTrue(body_pl["whitelisted"])
+        self.assertTrue(self.plugin_state.players[1]["whitelisted"])
+
+        # Offline Paper fallback writes white-list and enforce-whitelist to server.properties
+        self.mc_active = False
+        code_off, body_off = self._req("POST", "/api/whitelist/toggle", data={"enabled": False})
+        self.assertEqual(code_off, 200)
+        self.assertFalse(body_off["enabled"])
+        props_text = (self.root / "server.properties").read_text(encoding="utf-8")
+        self.assertIn("white-list=false", props_text)
+        self.assertIn("enforce-whitelist=false", props_text)
 
 
 if __name__ == "__main__":

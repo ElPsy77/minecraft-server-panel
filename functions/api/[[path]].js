@@ -11,6 +11,7 @@ const MEMORY_LIMITER = new Map();
 const ALLOWED_AGENT_GET = new Set([
   '/api/players',
   '/api/settings/chunks',
+  '/api/whitelist',
   '/api/stop/schedule',
   '/api/plugins',
   '/api/logs',
@@ -22,6 +23,8 @@ const ALLOWED_AGENT_POST = new Set([
   '/api/mode',
   '/api/keep-inventory',
   '/api/settings/chunks',
+  '/api/whitelist/toggle',
+  '/api/whitelist/player',
   '/api/stop/schedule',
   '/api/stop/cancel',
   '/api/plugins/apply',

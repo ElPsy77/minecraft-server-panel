@@ -31,6 +31,7 @@ import java.nio.file.Paths;
 import java.nio.file.StandardCopyOption;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -248,7 +249,37 @@ public final class BlockPanel extends JavaPlugin implements Listener {
                 String body = readBody(x);
                 String name = PanelProtocol.extractStringField(body, "name");
                 String role = PanelProtocol.extractStringField(body, "role");
-                json(x, 200, sync(() -> add(name, role)));
+                boolean addToWhitelist = PanelProtocol.extractBoolField(body, "whitelist");
+                String response = sync(() -> add(name, role, addToWhitelist));
+                json(x, response.contains("\"error\"") ? 400 : 200, response);
+                return;
+            }
+            if (path.equals("/api/whitelist") && method.equals("GET")) {
+                json(x, 200, sync(this::whitelistStatusJson));
+                return;
+            }
+            if (path.equals("/api/whitelist/toggle") && method.equals("POST")) {
+                String body = readBody(x);
+                if (!PanelProtocol.hasBoolField(body, "enabled")) {
+                    json(x, 400, "{\"error\":\"Укажите boolean-поле enabled\"}");
+                    return;
+                }
+                boolean enabled = PanelProtocol.extractBoolField(body, "enabled");
+                String response = sync(() -> setWhitelistEnabled(enabled));
+                json(x, response.contains("\"error\"") ? 400 : 200, response);
+                return;
+            }
+            if (path.equals("/api/whitelist/player") && method.equals("POST")) {
+                String body = readBody(x);
+                String name = PanelProtocol.extractStringField(body, "name");
+                String uuid = PanelProtocol.extractStringField(body, "uuid");
+                if (!PanelProtocol.hasBoolField(body, "whitelisted")) {
+                    json(x, 400, "{\"error\":\"Укажите boolean-поле whitelisted\"}");
+                    return;
+                }
+                boolean whitelisted = PanelProtocol.extractBoolField(body, "whitelisted");
+                String response = sync(() -> setPlayerWhitelisted(name, uuid, whitelisted));
+                json(x, response.contains("\"error\"") ? 400 : 200, response);
                 return;
             }
             if (path.equals("/api/settings/chunks") && method.equals("GET")) {
@@ -328,6 +359,7 @@ public final class BlockPanel extends JavaPlugin implements Listener {
                 + "\"world\":\"" + PanelProtocol.escapeJson(worldName) + "\","
                 + "\"geyser\":" + geyser + ","
                 + "\"floodgate\":" + floodgate + ","
+                + "\"whitelistEnabled\":" + Bukkit.hasWhitelist() + ","
                 + "\"viewDistance\":" + view + ","
                 + "\"simulationDistance\":" + sim + ","
                 + "\"seed\":" + seedJson
@@ -339,6 +371,13 @@ public final class BlockPanel extends JavaPlugin implements Listener {
         for (OfflinePlayer player : Bukkit.getOfflinePlayers()) {
             if (player.getName() != null) {
                 all.put(player.getUniqueId(), player);
+            }
+        }
+        Set<String> whitelistedNames = new HashSet<>();
+        for (OfflinePlayer player : Bukkit.getWhitelistedPlayers()) {
+            if (player.getName() != null) {
+                all.putIfAbsent(player.getUniqueId(), player);
+                whitelistedNames.add(player.getName().toLowerCase(Locale.ROOT));
             }
         }
         List<String> pendingKeys = new ArrayList<>();
@@ -360,23 +399,30 @@ public final class BlockPanel extends JavaPlugin implements Listener {
             }
         }
 
+        Set<String> seenNames = new HashSet<>();
         List<String> rows = new ArrayList<>();
         for (OfflinePlayer op : all.values()) {
             UUID id = op.getUniqueId();
             Player onlinePlayer = op.getPlayer();
             String name = op.getName();
+            if (name == null || name.isBlank()) {
+                continue;
+            }
+            seenNames.add(name.toLowerCase(Locale.ROOT));
             String role = data.getString("players." + id + ".role", op.isOp() ? "Администратор" : "Игрок");
             String mode = onlinePlayer != null
                     ? onlinePlayer.getGameMode().name()
                     : data.getString("players." + id + ".mode", "SURVIVAL");
             boolean keep = data.getBoolean("players." + id + ".keepInventory", false);
             boolean bedrock = PanelProtocol.isBedrockPlayer(name, id);
-            String seen = onlinePlayer != null ? "Сейчас" : relative(op.getLastPlayed());
+            boolean whitelisted = op.isWhitelisted();
+            String seen = onlinePlayer != null ? "Сейчас" : (op.getLastPlayed() > 0 ? relative(op.getLastPlayed()) : "Ожидает входа");
             rows.add("{"
                     + "\"name\":\"" + PanelProtocol.escapeJson(name) + "\","
                     + "\"id\":\"" + id + "\","
                     + "\"online\":" + (onlinePlayer != null) + ","
                     + "\"bedrock\":" + bedrock + ","
+                    + "\"whitelisted\":" + whitelisted + ","
                     + "\"mode\":\"" + modeRu(mode) + "\","
                     + "\"role\":\"" + PanelProtocol.escapeJson(role) + "\","
                     + "\"keepInventory\":" + keep + ","
@@ -386,18 +432,20 @@ public final class BlockPanel extends JavaPlugin implements Listener {
 
         for (String pendingKey : pendingKeys) {
             String name = data.getString("players." + pendingKey + ".name", "");
-            if (name.isBlank()) {
+            if (name.isBlank() || seenNames.contains(name.toLowerCase(Locale.ROOT))) {
                 continue;
             }
             String role = data.getString("players." + pendingKey + ".role", "Игрок");
             String mode = data.getString("players." + pendingKey + ".mode", "SURVIVAL");
             boolean keep = data.getBoolean("players." + pendingKey + ".keepInventory", false);
             boolean bedrock = PanelProtocol.isBedrockPlayer(name, null);
+            boolean whitelisted = whitelistedNames.contains(name.toLowerCase(Locale.ROOT));
             rows.add("{"
                     + "\"name\":\"" + PanelProtocol.escapeJson(name) + "\","
                     + "\"id\":\"" + PanelProtocol.escapeJson(pendingKey) + "\","
                     + "\"online\":false,"
                     + "\"bedrock\":" + bedrock + ","
+                    + "\"whitelisted\":" + whitelisted + ","
                     + "\"mode\":\"" + modeRu(mode) + "\","
                     + "\"role\":\"" + PanelProtocol.escapeJson(role) + "\","
                     + "\"keepInventory\":" + keep + ","
@@ -405,7 +453,9 @@ public final class BlockPanel extends JavaPlugin implements Listener {
                     + "}");
         }
 
-        return "{\"players\":[" + String.join(",", rows) + "],\"maxPlayers\":" + Bukkit.getMaxPlayers() + ",\"online\":" + Bukkit.getOnlinePlayers().size() + "}";
+        return "{\"players\":[" + String.join(",", rows) + "],\"maxPlayers\":" + Bukkit.getMaxPlayers()
+                + ",\"online\":" + Bukkit.getOnlinePlayers().size()
+                + ",\"whitelistEnabled\":" + Bukkit.hasWhitelist() + "}";
     }
 
     private String setRole(String name, String uuid, String role) {
@@ -459,46 +509,158 @@ public final class BlockPanel extends JavaPlugin implements Listener {
         return "{\"ok\":true,\"enabled\":" + enabled + "}";
     }
 
-    private String add(String name, String role) {
+    private String add(String name, String role, boolean addToWhitelist) {
         if (!PanelProtocol.isValidPlayerName(name) || !Set.of("Игрок", "Модератор", "Администратор").contains(role)) {
             return "{\"error\":\"Проверьте имя игрока и роль\"}";
         }
+        String resolvedId;
+        String resolvedName = name;
+        boolean pending = false;
+
         Player onlinePlayer = Bukkit.getPlayerExact(name);
         if (onlinePlayer != null) {
-            String id = onlinePlayer.getUniqueId().toString();
-            data.set("players." + id + ".name", onlinePlayer.getName());
-            if (data.getString("players." + id + ".mode") == null) {
-                data.set("players." + id + ".mode", "SURVIVAL");
+            resolvedId = onlinePlayer.getUniqueId().toString();
+            resolvedName = onlinePlayer.getName();
+            data.set("players." + resolvedId + ".name", resolvedName);
+            if (data.getString("players." + resolvedId + ".mode") == null) {
+                data.set("players." + resolvedId + ".mode", "SURVIVAL");
             }
-            data.set("players." + id + ".role", role);
+            data.set("players." + resolvedId + ".role", role);
             saveData();
             onlinePlayer.setOp("Администратор".equals(role));
             applyRole(onlinePlayer);
-            return "{\"ok\":true,\"id\":\"" + id + "\"}";
-        }
-
-        for (OfflinePlayer op : Bukkit.getOfflinePlayers()) {
-            if (op.getName() != null && op.getName().equalsIgnoreCase(name)) {
-                String id = op.getUniqueId().toString();
-                data.set("players." + id + ".name", op.getName());
-                if (data.getString("players." + id + ".mode") == null) {
-                    data.set("players." + id + ".mode", "SURVIVAL");
+        } else {
+            OfflinePlayer existing = findKnownOfflinePlayer(name, "");
+            if (existing != null && existing.getName() != null) {
+                resolvedId = existing.getUniqueId().toString();
+                resolvedName = existing.getName();
+                data.set("players." + resolvedId + ".name", resolvedName);
+                if (data.getString("players." + resolvedId + ".mode") == null) {
+                    data.set("players." + resolvedId + ".mode", "SURVIVAL");
                 }
-                data.set("players." + id + ".role", role);
+                data.set("players." + resolvedId + ".role", role);
                 saveData();
-                op.setOp("Администратор".equals(role));
-                return "{\"ok\":true,\"id\":\"" + id + "\"}";
+                existing.setOp("Администратор".equals(role));
+            } else {
+                pending = true;
+                resolvedId = PanelProtocol.pendingStorageKey(name);
+                data.set("players." + resolvedId + ".name", name);
+                if (data.getString("players." + resolvedId + ".mode") == null) {
+                    data.set("players." + resolvedId + ".mode", "SURVIVAL");
+                }
+                data.set("players." + resolvedId + ".role", role);
+                saveData();
             }
         }
 
-        String pendingKey = PanelProtocol.pendingStorageKey(name);
-        data.set("players." + pendingKey + ".name", name);
-        if (data.getString("players." + pendingKey + ".mode") == null) {
-            data.set("players." + pendingKey + ".mode", "SURVIVAL");
+        boolean whitelistedApplied = false;
+        boolean asyncWhitelist = false;
+        if (addToWhitelist) {
+            String wlResp = setPlayerWhitelisted(resolvedName, pending ? "" : resolvedId, true);
+            if (wlResp.contains("\"error\"")) {
+                return wlResp;
+            }
+            whitelistedApplied = true;
+            asyncWhitelist = wlResp.contains("\"async\":true");
         }
-        data.set("players." + pendingKey + ".role", role);
-        saveData();
-        return "{\"ok\":true,\"pending\":true,\"id\":\"" + PanelProtocol.escapeJson(pendingKey) + "\"}";
+        return "{\"ok\":true,\"pending\":" + pending
+                + ",\"id\":\"" + PanelProtocol.escapeJson(resolvedId) + "\""
+                + ",\"whitelisted\":" + whitelistedApplied
+                + ",\"async\":" + asyncWhitelist + "}";
+    }
+
+    private String whitelistStatusJson() {
+        return "{\"ok\":true,\"enabled\":" + Bukkit.hasWhitelist()
+                + ",\"count\":" + Bukkit.getWhitelistedPlayers().size() + "}";
+    }
+
+    private String setWhitelistEnabled(boolean enabled) throws IOException {
+        Bukkit.setWhitelist(enabled);
+        Bukkit.setWhitelistEnforced(enabled);
+        PanelProtocol.updateServerPropertiesWhitelist(serverPropertiesFile, enabled);
+        Bukkit.reloadWhitelist();
+        int kicked = 0;
+        if (enabled) {
+            for (Player player : new ArrayList<>(Bukkit.getOnlinePlayers())) {
+                if (!player.isWhitelisted() && !player.isOp()) {
+                    player.kickPlayer("Включён вход по белому списку. Попросите администратора добавить вас в список.");
+                    kicked++;
+                }
+            }
+        }
+        return "{\"ok\":true,\"enabled\":" + Bukkit.hasWhitelist() + ",\"kicked\":" + kicked + ",\"pendingRestart\":false}";
+    }
+
+    private String setPlayerWhitelisted(String name, String uuid, boolean whitelisted) {
+        if (!PanelProtocol.isValidPlayerName(name)) {
+            return "{\"error\":\"Имя игрока некорректно\"}";
+        }
+        OfflinePlayer known = findKnownOfflinePlayer(name, uuid);
+        if (known != null) {
+            known.setWhitelisted(whitelisted);
+            Bukkit.reloadWhitelist();
+            boolean kicked = false;
+            if (!whitelisted && Bukkit.hasWhitelist()) {
+                Player online = known.getPlayer();
+                if (online != null && !online.isOp()) {
+                    online.kickPlayer("Вы удалены из белого списка сервера.");
+                    kicked = true;
+                }
+            }
+            return "{\"ok\":true,\"whitelisted\":" + whitelisted
+                    + ",\"id\":\"" + known.getUniqueId() + "\""
+                    + ",\"kicked\":" + kicked + ",\"async\":false}";
+        }
+
+        boolean floodgateEnabled = Bukkit.getPluginManager().isPluginEnabled("floodgate");
+        String cmd = PanelProtocol.whitelistCommand(name, whitelisted, floodgateEnabled);
+        if (cmd == null) {
+            return "{\"error\":\"Плагин Floodgate не активен — невозможно добавить нового Bedrock-игрока до первого входа\"}";
+        }
+        Bukkit.dispatchCommand(Bukkit.getConsoleSender(), cmd);
+        Bukkit.reloadWhitelist();
+        boolean isAsync = name.startsWith(".");
+        return "{\"ok\":true,\"whitelisted\":" + whitelisted + ",\"kicked\":false,\"async\":" + isAsync + "}";
+    }
+
+    private OfflinePlayer findKnownOfflinePlayer(String name, String uuid) {
+        if (uuid != null && !uuid.isBlank() && !uuid.startsWith("pending-")) {
+            try {
+                UUID parsed = UUID.fromString(uuid);
+                Player online = Bukkit.getPlayer(parsed);
+                if (online != null) {
+                    return online;
+                }
+                for (OfflinePlayer op : Bukkit.getOfflinePlayers()) {
+                    if (parsed.equals(op.getUniqueId())) {
+                        return op;
+                    }
+                }
+                for (OfflinePlayer op : Bukkit.getWhitelistedPlayers()) {
+                    if (parsed.equals(op.getUniqueId())) {
+                        return op;
+                    }
+                }
+            } catch (IllegalArgumentException ignored) {
+            }
+        }
+        if (name != null && !name.isBlank()) {
+            Player online = Bukkit.getPlayerExact(name);
+            if (online != null) {
+                return online;
+            }
+            for (OfflinePlayer op : Bukkit.getOfflinePlayers()) {
+                if (op.getName() != null && op.getName().equalsIgnoreCase(name)) {
+                    return op;
+                }
+            }
+            for (OfflinePlayer op : Bukkit.getWhitelistedPlayers()) {
+                if (op.getName() != null && op.getName().equalsIgnoreCase(name)) {
+                    return op;
+                }
+            }
+        }
+        return null;
     }
 
     private String resolveStorageKey(String name, String uuid) {

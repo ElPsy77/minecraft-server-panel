@@ -385,3 +385,74 @@ test('public guest status returns safe fields only and public wake is rate-limit
   assert.equal(wakeCalls, 3);
 });
 
+test('proxies whitelist GET/POST endpoints with X-Panel-Secret and requires admin session', async () => {
+  const seen = [];
+  const env = makeEnv(async (url, opts) => {
+    seen.push({
+      url: String(url),
+      method: opts.method,
+      secret: new Headers(opts.headers).get('X-Panel-Secret'),
+      body: opts.body ? JSON.parse(opts.body) : null,
+    });
+    if (String(url).endsWith('/api/whitelist')) {
+      return new Response(JSON.stringify({ ok: true, enabled: false, count: 1 }));
+    }
+    if (String(url).endsWith('/api/whitelist/toggle')) {
+      return new Response(JSON.stringify({ ok: true, enabled: true, kicked: 1, pendingRestart: false }));
+    }
+    if (String(url).endsWith('/api/whitelist/player')) {
+      return new Response(JSON.stringify({ ok: true, whitelisted: true, kicked: false, async: false }));
+    }
+    return new Response('{}', { status: 404 });
+  });
+
+  // Unauthenticated access rejected
+  const unauth = await onRequest({
+    request: makeReq('/api/whitelist/toggle', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ enabled: true }),
+    }),
+    env,
+  });
+  assert.equal(unauth.status, 401);
+  assert.equal(seen.length, 0);
+
+  const cookie = await loginAndGetCookie(env, '198.51.100.99');
+
+  const getWl = await onRequest({
+    request: makeReq('/api/whitelist', { headers: { Cookie: cookie } }),
+    env,
+  });
+  assert.equal(getWl.status, 200);
+  assert.equal((await getWl.json()).enabled, false);
+
+  const toggleRes = await onRequest({
+    request: makeReq('/api/whitelist/toggle', {
+      method: 'POST',
+      headers: { Cookie: cookie, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ enabled: true }),
+    }),
+    env,
+  });
+  assert.equal(toggleRes.status, 200);
+  assert.equal((await toggleRes.json()).kicked, 1);
+
+  const playerRes = await onRequest({
+    request: makeReq('/api/whitelist/player', {
+      method: 'POST',
+      headers: { Cookie: cookie, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: '.LaudableGoat202', uuid: '00000000-0000-0000-0009-01f31031e59e', whitelisted: true }),
+    }),
+    env,
+  });
+  assert.equal(playerRes.status, 200);
+  assert.equal((await playerRes.json()).whitelisted, true);
+
+  assert.equal(seen.length, 3);
+  assert.ok(seen.every((s) => s.secret === TEST_AGENT_SECRET));
+  assert.equal(seen[1].body.enabled, true);
+  assert.equal(seen[2].body.name, '.LaudableGoat202');
+});
+
+

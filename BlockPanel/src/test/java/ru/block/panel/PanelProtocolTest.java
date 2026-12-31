@@ -123,4 +123,39 @@ class PanelProtocolTest {
         assertEquals(Boolean.FALSE, PanelProtocol.parseSharedFieldValue("keepInventory", "false"));
         assertEquals("Администратор", PanelProtocol.parseSharedFieldValue("role", "Администратор"));
     }
+
+    @Test
+    void detectsExplicitBooleanFieldsAndBuildsSafeWhitelistCommands() {
+        assertTrue(PanelProtocol.hasBoolField("{\"enabled\":true}", "enabled"));
+        assertTrue(PanelProtocol.hasBoolField("{\"enabled\": false}", "enabled"));
+        assertFalse(PanelProtocol.hasBoolField("{\"enabled\":\"true\"}", "enabled"));
+        assertFalse(PanelProtocol.hasBoolField("{}", "enabled"));
+
+        assertEquals("whitelist add AlexCraft", PanelProtocol.whitelistCommand("AlexCraft", true, true));
+        assertEquals("whitelist remove AlexCraft", PanelProtocol.whitelistCommand("AlexCraft", false, false));
+        assertEquals("fwhitelist add LaudableGoat202", PanelProtocol.whitelistCommand(".LaudableGoat202", true, true));
+        assertEquals("fwhitelist remove LaudableGoat202", PanelProtocol.whitelistCommand(".LaudableGoat202", false, true));
+        assertNull(PanelProtocol.whitelistCommand(".LaudableGoat202", true, false));
+        assertNull(PanelProtocol.whitelistCommand("bad name", true, true));
+        assertNull(PanelProtocol.whitelistCommand("..bad", true, true));
+    }
+
+    @Test
+    void updatesServerPropertiesWhitelistAtomicallyPreservingOtherKeys(@TempDir Path tempDir) throws IOException {
+        Path propsFile = tempDir.resolve("server.properties");
+        Files.writeString(propsFile, "level-name=world\nwhite-list=false\nenforce-whitelist=false\nview-distance=8\n", StandardCharsets.UTF_8);
+
+        PanelProtocol.updateServerPropertiesWhitelist(propsFile, true);
+
+        Properties loaded = new Properties();
+        try (var in = Files.newInputStream(propsFile)) {
+            loaded.load(in);
+        }
+        assertEquals("world", loaded.getProperty("level-name"));
+        assertEquals("8", loaded.getProperty("view-distance"));
+        assertEquals("true", loaded.getProperty("white-list"));
+        assertEquals("true", loaded.getProperty("enforce-whitelist"));
+        assertFalse(Files.exists(tempDir.resolve("server.properties.panel-tmp")));
+    }
 }
+
