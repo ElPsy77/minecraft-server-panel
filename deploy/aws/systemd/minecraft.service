@@ -17,7 +17,7 @@ ExecStart=/usr/bin/java -Xms5G -Xmx5G \
   -XX:G1RSetUpdatingPauseTimePercent=5 -XX:SurvivorRatio=32 \
   -XX:+PerfDisableSharedMem -XX:MaxTenuringThreshold=1 \
   -jar /home/ubuntu/mc/paper.jar --nogui
-ExecStop=/bin/bash -c 'printf "header = \"Authorization: Bearer %s\"\n" "${BLOCKPANEL_API_TOKEN}" | /usr/bin/curl -fsS -m 5 -X POST --config - http://127.0.0.1:8766/api/stop >/dev/null 2>&1 || exit 0; for i in $(seq 1 80); do kill -0 "$MAINPID" 2>/dev/null || exit 0; sleep 1; done'
+ExecStop=/bin/bash -c 'printf "header = \"Authorization: Bearer %%s\"\n" "${BLOCKPANEL_API_TOKEN}" | /usr/bin/curl -fsS -m 5 -X POST --config - http://127.0.0.1:8766/api/stop >/dev/null 2>&1 || exit 0; for i in $(seq 1 80); do kill -0 "$MAINPID" 2>/dev/null || exit 0; sleep 1; done'
 TimeoutStopSec=95
 Restart=on-failure
 RestartSec=10

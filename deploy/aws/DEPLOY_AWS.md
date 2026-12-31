@@ -29,6 +29,7 @@ sudo sysctl -p /etc/sysctl.d/99-mc-swap.conf
 | `22/tcp` | SSH (только для вас) |
 | `25565/tcp` | Minecraft **Java Edition** (ПК) |
 | `19132/udp` | Minecraft **Bedrock Edition** (телефон, Geyser) |
+| `19132/tcp` | Подключение Bedrock через Geyser NetherNet |
 | `443/tcp` | Caddy HTTPS API (проверяет `X-Panel-Secret`) |
 | `80/tcp` | Автоматический выпуск SSL-сертификата Let's Encrypt |
 
@@ -38,6 +39,7 @@ sudo ufw default allow outgoing
 sudo ufw allow 22/tcp
 sudo ufw allow 25565/tcp
 sudo ufw allow 19132/udp
+sudo ufw allow 19132/tcp
 sudo ufw allow 80/tcp
 sudo ufw allow 443/tcp
 sudo ufw enable
